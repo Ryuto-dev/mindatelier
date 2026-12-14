@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { api, appBasePath } from './api/client';
+import { api, appBasePath, isDemoMode } from './api/client';
 import { AuthScreen } from './components/AuthScreen';
 import { Dashboard } from './components/Dashboard';
 import { Editor } from './components/Editor';
@@ -55,6 +55,14 @@ function parseRoute(): AppRoute {
   const pathMapMatch = path.match(/^\/map\/([a-zA-Z0-9-]+)\/?$/);
   if (pathMapMatch) {
     return { kind: 'map', mapId: pathMapMatch[1] };
+  }
+
+  if (
+    isDemoMode() &&
+    (window.location.hash === '' || window.location.hash === '#') &&
+    (path === '/' || path === '')
+  ) {
+    return { kind: 'map', mapId: 'demo-welcome' };
   }
 
   return { kind: 'home' };

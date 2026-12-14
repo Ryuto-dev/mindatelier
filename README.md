@@ -21,6 +21,16 @@
 
 ---
 
+## オンラインデモ（インストール不要・ローカル保存のみ）
+
+サーバーへデータを一切送信せず、お使いのブラウザ内（`localStorage`）だけで MindAtelier の操作感・プレゼン・履歴・テンプレート・エクスポートを体験できる **Vercel デモビルド（`VITE_DEMO_MODE=true`）** を同梱しています。
+
+- **ワンクリックで自分の Vercel にデモ公開**:
+  [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FRyuto-dev%2Fmindatelier)
+- リポジトリルートに [`vercel.json`](./vercel.json) が含まれているため、Vercel でこのリポジトリをインポートするだけで自動的に `frontend/dist-demo`（ブラウザ完結デモ版）がビルド・公開されます（※ デモ版はサーバーへ保存しない体験専用です。本番セルフホストには下の Releases Zip をご利用ください）。
+
+---
+
 ## スクリーンショット
 
 <table>

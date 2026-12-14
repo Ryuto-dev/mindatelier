@@ -44,7 +44,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, isDemoMode, resetDemoData } from '../api/client';
 import { CollabSyncEngine } from '../engine/collabSync';
 import {
   exportToMarkdown,
@@ -748,6 +748,25 @@ export const Editor: React.FC<EditorProps> = ({
         >
           <Command className="w-4 h-4" />
         </button>
+
+        {isDemoMode() && (
+          <div className="hidden md:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-slate-200 dark:border-slate-700">
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+              デモ（ブラウザ内のみ保存）
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                resetDemoData();
+                window.location.href = '/';
+              }}
+              className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold cursor-pointer"
+              title="デモデータを初期状態へ戻す"
+            >
+              リセット
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Island 2 & 3: Top-Right Dual Pills */}

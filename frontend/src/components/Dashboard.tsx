@@ -25,7 +25,7 @@ import {
   Monitor,
   ShieldCheck,
 } from 'lucide-react';
-import { api, appBasePath } from '../api/client';
+import { api, appBasePath, isDemoMode, resetDemoData } from '../api/client';
 import { importFileToDocument } from '../engine/importers';
 import type {
   FolderItem,
@@ -307,13 +307,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
     >
       {/* Sidebar */}
       <aside className="w-64 shrink-0 border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col">
-        <div className="p-4 flex items-center gap-2.5 border-b border-slate-100 dark:border-slate-800">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/20">
-            <Sparkles className="w-4 h-4" />
+        <div className="p-4 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <span className="font-bold text-base tracking-tight truncate">
+              {site.siteName || 'MindAtelier'}
+            </span>
           </div>
-          <span className="font-bold text-base tracking-tight truncate">
-            {site.siteName || 'MindAtelier'}
-          </span>
+          {isDemoMode() && (
+            <button
+              type="button"
+              onClick={() => {
+                resetDemoData();
+                window.location.href = '/';
+              }}
+              className="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 text-[10px] font-bold shrink-0 cursor-pointer"
+              title="デモデータを初期状態へリセット"
+            >
+              リセット
+            </button>
+          )}
         </div>
 
         <div className="p-3">

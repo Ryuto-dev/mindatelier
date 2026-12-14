@@ -27,6 +27,14 @@ import type {
   VoteSession,
   WebRtcSignalItem,
 } from '../types/mindmap';
+import { demoApi, resetDemoData } from './demoApi';
+import { ApiError } from './errors';
+
+export { ApiError, resetDemoData };
+
+export function isDemoMode(): boolean {
+  return import.meta.env.VITE_DEMO_MODE === 'true';
+}
 
 declare global {
   interface Window {
@@ -49,16 +57,6 @@ export function appBasePath(): string {
 
 export function apiBase(): string {
   return `${appBasePath()}/api`;
-}
-
-export class ApiError extends Error {
-  status: number;
-  passwordRequired?: boolean;
-  constructor(message: string, status: number, passwordRequired = false) {
-    super(message);
-    this.status = status;
-    this.passwordRequired = passwordRequired;
-  }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -100,7 +98,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-export const api = {
+const realApi = {
   async getMe(): Promise<{
     installed: boolean;
     user: UserProfile | null;
@@ -695,3 +693,6 @@ export const api = {
     });
   },
 };
+
+export type RealApi = typeof realApi;
+export const api: RealApi = isDemoMode() ? demoApi : realApi;

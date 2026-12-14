@@ -2,8 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+const isDemo = process.env.VITE_DEMO_MODE === 'true';
+
 export default defineConfig({
-  base: './',
+  base: isDemo ? '/' : './',
   plugins: [react(), tailwindcss()],
   server: {
     port: 5173,
@@ -15,9 +17,9 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../server/assets',
+    outDir: isDemo ? 'dist-demo' : '../server/assets',
     emptyOutDir: true,
-    manifest: true,
+    manifest: !isDemo,
     rollupOptions: {
       input: 'index.html',
     },

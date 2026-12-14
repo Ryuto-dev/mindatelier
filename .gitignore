@@ -4,6 +4,7 @@ frontend/node_modules/
 
 # Build & Release artifacts
 releases/
+frontend/dist-demo/
 server/assets/*
 !server/assets/.gitkeep
 
