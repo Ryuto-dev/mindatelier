@@ -16,6 +16,7 @@ import {
   FileText,
   GraduationCap,
   HelpCircle,
+  History,
   Home,
   Layers,
   Loader2,
@@ -28,11 +29,13 @@ import {
   Network,
   Palette,
   Plus,
+  Presentation,
   Printer,
   Redo2,
   RotateCcw,
   Search,
   Share2,
+  Sparkles,
   Sun,
   Timer,
   Undo2,
@@ -52,6 +55,7 @@ import {
   triggerBlobDownload,
 } from '../engine/exporters';
 import { generateThumbnailSvg } from '../engine/layout';
+import { isAiReady, loadAiConfig } from '../engine/geminiAi';
 import { getCachedMap, getDirtyMaps, markMapClean } from '../engine/offlineCache';
 import {
   getActiveYjsSession,
@@ -63,16 +67,20 @@ import type {
   LayoutType,
   PublicMapResponse,
   SharePermission,
+  SiteInfo,
   UserProfile,
   ViewMode,
 } from '../types/mindmap';
+import { AiDrawer } from './AiDrawer';
 import { AppearanceModal } from './AppearanceModal';
 import { CommandPalette } from './CommandPalette';
 import { CommentDrawer } from './CommentDrawer';
+import { HistoryModal } from './HistoryModal';
 import { MindCanvas } from './MindCanvas';
 import { MobileQuickBar } from './MobileQuickBar';
 import { MonitorHostBar } from './MonitorHostBar';
 import { OutlineView } from './OutlineView';
+import { PresentationOverlay } from './PresentationOverlay';
 import { PrintModal } from './PrintModal';
 import { SearchBar } from './SearchBar';
 import { ShareModal } from './ShareModal';
@@ -82,6 +90,7 @@ import { WorkshopBar } from './WorkshopBar';
 interface EditorProps {
   mapId: string;
   user: UserProfile;
+  site: SiteInfo;
   appTheme: 'light' | 'dark';
   wheelMode: 'trackpad' | 'mouse';
   onSetAppTheme: (theme: 'light' | 'dark') => void;
@@ -111,6 +120,7 @@ type ChromePopover =
 export const Editor: React.FC<EditorProps> = ({
   mapId,
   user,
+  site,
   appTheme,
   wheelMode,
   onSetAppTheme,
@@ -138,6 +148,9 @@ export const Editor: React.FC<EditorProps> = ({
   const comments = useEditorStore((s) => s.comments);
   const commentDrawerOpen = useEditorStore((s) => s.commentDrawerOpen);
   const shareModalOpen = useEditorStore((s) => s.shareModalOpen);
+  const presentationOpen = useEditorStore((s) => s.presentationOpen);
+  const historyOpen = useEditorStore((s) => s.historyOpen);
+  const aiDrawerOpen = useEditorStore((s) => s.aiDrawerOpen);
   const webrtcActive = useEditorStore((s) => s.webrtcActive);
   const canUndo = useEditorStore((s) => s.canUndo);
   const canRedo = useEditorStore((s) => s.canRedo);
@@ -158,6 +171,9 @@ export const Editor: React.FC<EditorProps> = ({
   const setComments = useEditorStore((s) => s.setComments);
   const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
   const setShareModalOpen = useEditorStore((s) => s.setShareModalOpen);
+  const setPresentationOpen = useEditorStore((s) => s.setPresentationOpen);
+  const setHistoryOpen = useEditorStore((s) => s.setHistoryOpen);
+  const setAiDrawerOpen = useEditorStore((s) => s.setAiDrawerOpen);
   const setActiveMonitors = useEditorStore((s) => s.setActiveMonitors);
   const setWebrtcActive = useEditorStore((s) => s.setWebrtcActive);
   const startTimer = useEditorStore((s) => s.startTimer);
@@ -488,6 +504,9 @@ export const Editor: React.FC<EditorProps> = ({
   const canExport = isOwner || (shareContext?.allowCopy ?? true);
   const voterKey = shareContext ? `guest-${clientId}` : `user-${user.id}`;
   const openCommentCount = comments.filter((c) => !c.resolved).length;
+  const aiCfg = loadAiConfig(Boolean(site.sharedAiEnabled));
+  const showAiButton =
+    canEdit && (!aiCfg.hideAiWhenUnconfigured || isAiReady(aiCfg, site.sharedAiEnabled));
 
   return (
     <div
@@ -867,6 +886,49 @@ export const Editor: React.FC<EditorProps> = ({
               </span>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setPresentationOpen(!presentationOpen)}
+            className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+              presentationOpen
+                ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+            }`}
+            title="プレゼンテーション"
+          >
+            <Presentation className="w-4 h-4" />
+          </button>
+
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(!historyOpen)}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                historyOpen
+                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+              }`}
+              title="バージョン履歴・タイムマシン"
+            >
+              <History className="w-4 h-4" />
+            </button>
+          )}
+
+          {showAiButton && (
+            <button
+              type="button"
+              onClick={() => setAiDrawerOpen(!aiDrawerOpen)}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                aiDrawerOpen
+                  ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-violet-600 dark:text-violet-400'
+              }`}
+              title="Gemini AI アシスタント"
+            >
+              <Sparkles className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -1344,6 +1406,9 @@ export const Editor: React.FC<EditorProps> = ({
       <WorkshopBar voterKey={voterKey} />
       {isOwner && <MonitorHostBar />}
       <CommentDrawer authorName={user.name} authorColor={user.avatarColor || '#4f46e5'} />
+      <PresentationOverlay />
+      {isOwner && <HistoryModal onOpenClonedMap={(id) => void handleJumpMap(id)} />}
+      {canEdit && <AiDrawer site={site} />}
       <TutorialOverlay />
       <PrintModal />
       <SearchBar onFocusNode={(id) => canvasControlsRef.current?.focusNode(id)} />

@@ -101,7 +101,7 @@ export const MonitorView: React.FC = () => {
           if (res.map?.document) {
             setDoc(res.map.document);
           }
-          if (res.projectionMode === 'follow' && res.camera) {
+          if ((res.projectionMode === 'follow' || res.projectionMode === 'presentation') && res.camera) {
             targetCameraRef.current = res.camera;
           } else if (res.projectionMode === 'spotlight' && res.spotlightNodeId && layoutGetterRef.current) {
             const ln = layoutGetterRef.current().nodes.get(res.spotlightNodeId);

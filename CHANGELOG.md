@@ -5,6 +5,24 @@ All notable changes to **MindAtelier** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-14
+
+### Added
+- **Presentation Mode (`PresentationOverlay.tsx`)**:
+  - Automatic quick-tour slides (Root → primary branches) and custom multi-node slide authoring with drag/button reordering and speaker notes.
+  - Fullscreen cinematic pan/zoom transitions, auto-play timer, keyboard navigation (`←`/`→`/`Space`/`Esc`), and automatic Monitor Presentation Sync.
+- **Version History & Time Machine (`HistoryController.php` / `HistoryModal.tsx`)**:
+  - Automatic delta snapshots (`map_snapshots` with 60-auto-snapshot pruning per map) plus named manual checkpoints.
+  - Interactive timeline scrubber and chronological playback animation with live `<MindCanvas>` preview, 1-click restore (auto-backing up current state before restoring), and clone-as-new-map.
+- **Google AI Studio / Gemini BYOK Integration (`geminiAi.ts` / `AiDrawer.tsx` / `AiController.php` / `Crypto.php`)**:
+  - Dual key management modes: browser-local direct mode (`localStorage`, never sent to PHP server) and team-shared server mode (`AES-256-GCM` encrypted via `app_key` with per-user daily rate limiting).
+  - 5 structured AI tools: Idea Brainstorming, Long Text/Minutes → Mind Map Tree, Branch Summary & Action Items (Markdown Note), Smart Child Clustering (with Boundary frames), and Presentation Outline & Speaker Notes — every canvas edit is applied as a 1-step Undoable Yjs transaction.
+- **Admin Console & One-Click Zip Backup/Restore (`AdminController.php` / `AdminModal.tsx`)**:
+  - Admin-only dashboard console (`General & Security`, `Team Shared AI`, `Backup / Restore`): site name, registration policy, dynamic Embed `CSP frame-ancestors`, dynamic attachment MB cap, server environment checks, storage metrics, SQLite `VACUUM INTO` consistent backup Zip download, and validated Zip restore.
+
+### Fixed
+- Adjusted horizontal spacing and wrapped subtitle text in `docs/images/hero-banner.svg` so left copy/badges and the right decorative mind map diagram never overlap.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

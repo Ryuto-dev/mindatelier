@@ -5,10 +5,13 @@ require_once __DIR__ . '/src/Autoload.php';
 
 use MindAtelier\Auth;
 use MindAtelier\Config;
+use MindAtelier\Controllers\AdminController;
+use MindAtelier\Controllers\AiController;
 use MindAtelier\Controllers\AttachmentController;
 use MindAtelier\Controllers\AuthController;
 use MindAtelier\Controllers\CommentController;
 use MindAtelier\Controllers\FolderController;
+use MindAtelier\Controllers\HistoryController;
 use MindAtelier\Controllers\MapController;
 use MindAtelier\Controllers\MonitorController;
 use MindAtelier\Controllers\SetupController;
@@ -249,6 +252,49 @@ try {
     }
     if ($method === 'DELETE' && preg_match('#^/templates/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
         TemplateController::delete($pdo, $user, $m[1]);
+    }
+
+    // Version History (Snapshots & Time Machine)
+    if (preg_match('#^/maps/([a-zA-Z0-9-]+)/history$#', $path, $m) === 1) {
+        if ($method === 'GET') {
+            HistoryController::index($pdo, $user, $m[1]);
+        }
+        if ($method === 'POST') {
+            HistoryController::createCheckpoint($pdo, $user, $m[1]);
+        }
+    }
+    if ($method === 'GET' && preg_match('#^/maps/([a-zA-Z0-9-]+)/history/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        HistoryController::show($pdo, $user, $m[1], $m[2]);
+    }
+    if ($method === 'POST' && preg_match('#^/maps/([a-zA-Z0-9-]+)/history/([a-zA-Z0-9-]+)/restore$#', $path, $m) === 1) {
+        HistoryController::restore($pdo, $user, $m[1], $m[2]);
+    }
+    if ($method === 'POST' && preg_match('#^/maps/([a-zA-Z0-9-]+)/history/([a-zA-Z0-9-]+)/clone$#', $path, $m) === 1) {
+        HistoryController::cloneAsNewMap($pdo, $user, $m[1], $m[2]);
+    }
+
+    // AI Shared Proxy (Gemini BYOK Server Mode)
+    if ($method === 'GET' && $path === '/ai/status') {
+        AiController::status($pdo, $user);
+    }
+    if ($method === 'POST' && $path === '/ai/proxy') {
+        AiController::proxy($pdo, $user);
+    }
+
+    // Admin Settings & Full Zip Backup / Restore
+    if ($path === '/admin/settings') {
+        if ($method === 'GET') {
+            AdminController::getSettings($pdo, $user);
+        }
+        if ($method === 'PATCH') {
+            AdminController::updateSettings($pdo, $user);
+        }
+    }
+    if ($method === 'GET' && $path === '/admin/backup') {
+        AdminController::downloadBackup($pdo, $user);
+    }
+    if ($method === 'POST' && $path === '/admin/restore') {
+        AdminController::restoreBackup($pdo, $user);
     }
 
     Http::error('Not Found', 404);

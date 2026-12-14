@@ -23,6 +23,7 @@ import {
   Upload,
   Share2,
   Monitor,
+  ShieldCheck,
 } from 'lucide-react';
 import { api, appBasePath } from '../api/client';
 import { importFileToDocument } from '../engine/importers';
@@ -34,6 +35,7 @@ import type {
   TemplateItem,
   UserProfile,
 } from '../types/mindmap';
+import { AdminModal } from './AdminModal';
 
 interface DashboardProps {
   user: UserProfile;
@@ -41,6 +43,7 @@ interface DashboardProps {
   appTheme: 'light' | 'dark';
   onToggleAppTheme: () => void;
   onOpenMap: (mapId: string) => void;
+  onSiteUpdated: (patch: Partial<SiteInfo>) => void;
   onLogout: () => void;
 }
 
@@ -54,6 +57,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   appTheme,
   onToggleAppTheme,
   onOpenMap,
+  onSiteUpdated,
   onLogout,
 }) => {
   const [view, setView] = useState<'all' | 'recent' | 'favorites' | 'shared' | 'trash'>('all');
@@ -83,6 +87,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const [tagModalMap, setTagModalMap] = useState<MapSummary | null>(null);
   const [importing, setImporting] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadSidebar = useCallback(async () => {
@@ -367,6 +372,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <Monitor className="w-4 h-4" />
               Monitor 待機画面を開く
             </a>
+            {user.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => setAdminOpen(true)}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                管理者設定・バックアップ
+              </button>
+            )}
           </div>
 
           {/* Folders */}
@@ -1069,6 +1084,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {user.role === 'admin' && (
+        <AdminModal
+          open={adminOpen}
+          onClose={() => setAdminOpen(false)}
+          onSiteUpdated={onSiteUpdated}
+        />
       )}
     </div>
   );

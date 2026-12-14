@@ -116,6 +116,7 @@ final class SyncController
 
                     Database::syncFts($pdo, $mapId, $title, $plainText);
                     Database::syncMapLinks($pdo, (string) $map['owner_id'], $mapId, $doc);
+                    Database::maybeRecordSnapshot($pdo, $mapId, null, $userName, $doc, '共同編集同期', false);
                 }
             }
 

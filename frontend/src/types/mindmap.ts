@@ -98,6 +98,13 @@ export interface WorkshopSession {
   voteSession?: VoteSession;
 }
 
+export interface PresentationSlide {
+  id: string;
+  title?: string;
+  nodeIds: string[];
+  speakerNote?: string;
+}
+
 export interface MindMapMeta {
   title: string;
   themeId: string;
@@ -110,6 +117,7 @@ export interface MindMapDocument {
   nodes: Record<string, MindNode>;
   connections?: Record<string, MindConnection>;
   boundaries?: Record<string, MindBoundary>;
+  slides?: PresentationSlide[];
   session?: WorkshopSession;
 }
 
@@ -134,6 +142,8 @@ export interface UserProfile {
 export interface SiteInfo {
   siteName: string;
   allowRegistration: boolean;
+  sharedAiEnabled?: boolean;
+  sharedAiModel?: string;
 }
 
 export interface FolderItem {
@@ -289,4 +299,56 @@ export interface EnvCheck {
   label: string;
   ok: boolean;
   required: boolean;
+}
+
+export interface SnapshotSummary {
+  id: string;
+  authorName: string;
+  summary: string;
+  isManual: boolean;
+  nodeCount: number;
+  createdAt: number;
+}
+
+export interface SnapshotDetail extends SnapshotSummary {
+  document: MindMapDocument;
+}
+
+export interface AiConfig {
+  mode: 'local' | 'server';
+  apiKey: string;
+  fastModel: string;
+  proModel: string;
+  hideAiWhenUnconfigured: boolean;
+}
+
+export interface AiStatusInfo {
+  sharedAiEnabled: boolean;
+  defaultModel: string;
+  dailyLimit: number;
+  usedToday: number;
+  remainingToday: number;
+}
+
+export interface AdminSettingsResponse {
+  settings: {
+    siteName: string;
+    allowRegistration: boolean;
+    embedFrameAncestors: string;
+    maxUploadMb: number;
+    sharedAiConfigured: boolean;
+    sharedAiDailyLimit: number;
+    sharedAiModel: string;
+  };
+  stats: {
+    users: number;
+    maps: number;
+    snapshots: number;
+    attachments: number;
+    shares: number;
+    dbBytes: number;
+    uploadsBytes: number;
+  };
+  checks: EnvCheck[];
+  zipSupported: boolean;
 }

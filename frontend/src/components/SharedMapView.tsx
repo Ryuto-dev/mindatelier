@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, Lock } from 'lucide-react';
 import { ApiError, api } from '../api/client';
-import type { PublicMapResponse, UserProfile } from '../types/mindmap';
+import type { PublicMapResponse, SiteInfo, UserProfile } from '../types/mindmap';
 import { Editor } from './Editor';
 import { ObserverView } from './ObserverView';
 
 interface SharedMapViewProps {
   token: string;
   currentUser: UserProfile | null;
+  site: SiteInfo;
   appTheme: 'light' | 'dark';
   wheelMode: 'trackpad' | 'mouse';
   onSetAppTheme: (theme: 'light' | 'dark') => void;
@@ -18,6 +19,7 @@ interface SharedMapViewProps {
 export const SharedMapView: React.FC<SharedMapViewProps> = ({
   token,
   currentUser,
+  site,
   appTheme,
   wheelMode,
   onSetAppTheme,
@@ -149,6 +151,7 @@ export const SharedMapView: React.FC<SharedMapViewProps> = ({
       <Editor
         mapId={payload.map.id}
         user={effectiveUser}
+        site={site}
         appTheme={appTheme}
         wheelMode={wheelMode}
         onSetAppTheme={onSetAppTheme}

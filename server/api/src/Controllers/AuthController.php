@@ -6,12 +6,29 @@ namespace MindAtelier\Controllers;
 use MindAtelier\AccessControl;
 use MindAtelier\Auth;
 use MindAtelier\Config;
+use MindAtelier\Crypto;
 use MindAtelier\Database;
 use MindAtelier\Http;
 use PDO;
 
 final class AuthController
 {
+    /**
+     * @param array<string, mixed> $cfg
+     * @return array<string, mixed>
+     */
+    private static function siteInfo(PDO $pdo, array $cfg): array
+    {
+        $encKey = (string) Database::getSetting($pdo, 'shared_gemini_key_enc', '');
+        $sharedAiEnabled = $encKey !== '' && Crypto::decrypt($encKey) !== null;
+        return [
+            'siteName' => (string) ($cfg['site_name'] ?? 'MindAtelier'),
+            'allowRegistration' => !empty($cfg['allow_registration']),
+            'sharedAiEnabled' => $sharedAiEnabled,
+            'sharedAiModel' => (string) Database::getSetting($pdo, 'shared_gemini_model', 'gemini-2.5-flash'),
+        ];
+    }
+
     public static function me(): void
     {
         $installed = Config::isInstalled();
@@ -23,6 +40,7 @@ final class AuthController
                 'site' => [
                     'siteName' => 'MindAtelier',
                     'allowRegistration' => false,
+                    'sharedAiEnabled' => false,
                 ],
             ]);
         }
@@ -35,10 +53,7 @@ final class AuthController
             'installed' => true,
             'user' => $user,
             'csrfToken' => Auth::csrfToken(),
-            'site' => [
-                'siteName' => (string) ($cfg['site_name'] ?? 'MindAtelier'),
-                'allowRegistration' => !empty($cfg['allow_registration']),
-            ],
+            'site' => self::siteInfo($pdo, $cfg),
         ]);
     }
 
@@ -72,10 +87,7 @@ final class AuthController
         Http::json([
             'user' => $user,
             'csrfToken' => Auth::csrfToken(),
-            'site' => [
-                'siteName' => (string) ($cfg['site_name'] ?? 'MindAtelier'),
-                'allowRegistration' => !empty($cfg['allow_registration']),
-            ],
+            'site' => self::siteInfo($pdo, $cfg),
         ]);
     }
 
@@ -147,10 +159,7 @@ final class AuthController
         Http::json([
             'user' => Auth::currentUser($pdo),
             'csrfToken' => Auth::csrfToken(),
-            'site' => [
-                'siteName' => (string) ($cfg['site_name'] ?? 'MindAtelier'),
-                'allowRegistration' => !empty($cfg['allow_registration']),
-            ],
+            'site' => self::siteInfo($pdo, $cfg),
         ], 201);
     }
 

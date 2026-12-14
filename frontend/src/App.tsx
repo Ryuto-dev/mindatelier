@@ -173,6 +173,7 @@ export const App: React.FC = () => {
       <SharedMapView
         token={route.token}
         currentUser={user}
+        site={site}
         appTheme={appTheme}
         wheelMode={wheelMode}
         onSetAppTheme={handleSetAppTheme}
@@ -222,6 +223,7 @@ export const App: React.FC = () => {
       <Editor
         mapId={route.mapId}
         user={user}
+        site={site}
         appTheme={appTheme}
         wheelMode={wheelMode}
         onSetAppTheme={handleSetAppTheme}
@@ -246,6 +248,7 @@ export const App: React.FC = () => {
         appTheme={appTheme}
         onToggleAppTheme={() => handleSetAppTheme(appTheme === 'dark' ? 'light' : 'dark')}
         onOpenMap={openMap}
+        onSiteUpdated={(patch) => setSite((s) => ({ ...s, ...patch }))}
         onLogout={() => void handleLogout()}
       />
     </div>

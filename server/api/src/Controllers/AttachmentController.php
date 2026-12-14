@@ -43,9 +43,11 @@ final class AttachmentController
             Http::error('ファイルのアップロードに失敗しました。', 400);
         }
 
+        $maxMb = max(1, min(100, (int) Database::getSetting($pdo, 'max_upload_mb', 10)));
+        $maxBytes = $maxMb * 1024 * 1024;
         $size = (int) ($file['size'] ?? 0);
-        if ($size <= 0 || $size > self::MAX_BYTES) {
-            Http::error('ファイルサイズは10MB以下にしてください。', 422);
+        if ($size <= 0 || $size > $maxBytes) {
+            Http::error("ファイルサイズは{$maxMb}MB以下にしてください。", 422);
         }
 
         $tmpPath = (string) ($file['tmp_name'] ?? '');

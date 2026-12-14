@@ -19,6 +19,9 @@ import {
   MessageSquare,
   Timer,
   Vote,
+  Presentation,
+  History,
+  Sparkles,
 } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
@@ -66,6 +69,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
   const startTimer = useEditorStore((s) => s.startTimer);
   const startVoteSession = useEditorStore((s) => s.startVoteSession);
+  const setPresentationOpen = useEditorStore((s) => s.setPresentationOpen);
+  const setHistoryOpen = useEditorStore((s) => s.setHistoryOpen);
+  const setAiDrawerOpen = useEditorStore((s) => s.setAiDrawerOpen);
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -231,6 +237,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: 'ライブ投票を開始（1人3票）',
         icon: <Vote className="w-4 h-4" />,
         run: () => startVoteSession(3, true),
+      },
+      {
+        id: 'presentation',
+        group: '発表・履歴・AI',
+        label: 'プレゼンテーションモードを開始',
+        icon: <Presentation className="w-4 h-4" />,
+        run: () => setPresentationOpen(true),
+      },
+      {
+        id: 'history',
+        group: '発表・履歴・AI',
+        label: 'バージョン履歴（タイムマシン）を開く',
+        icon: <History className="w-4 h-4" />,
+        run: () => setHistoryOpen(true),
+      },
+      {
+        id: 'ai-drawer',
+        group: '発表・履歴・AI',
+        label: 'Gemini AI アシスタントを開く',
+        icon: <Sparkles className="w-4 h-4" />,
+        run: () => setAiDrawerOpen(true),
       },
       {
         id: 'tutorial',

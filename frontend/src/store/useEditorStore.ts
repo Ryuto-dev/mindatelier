@@ -16,10 +16,12 @@ import type {
   NodePortalLink,
   NodeStyle,
   PeerPresence,
+  PresentationSlide,
   SharePermission,
   ViewMode,
   VoteSession,
 } from '../types/mindmap';
+import type { AiTreeNode } from '../engine/geminiAi';
 
 function cloneDoc(doc: MindMapDocument): MindMapDocument {
   return JSON.parse(JSON.stringify(doc)) as MindMapDocument;
@@ -106,6 +108,9 @@ interface EditorState {
   comments: NodeComment[];
   commentDrawerOpen: boolean;
   shareModalOpen: boolean;
+  presentationOpen: boolean;
+  historyOpen: boolean;
+  aiDrawerOpen: boolean;
   activeMonitors: MonitorSessionInfo[];
   webrtcActive: boolean;
   canUndo: boolean;
@@ -146,6 +151,9 @@ interface EditorState {
   removeCommentItem: (commentId: string) => void;
   setCommentDrawerOpen: (open: boolean) => void;
   setShareModalOpen: (open: boolean) => void;
+  setPresentationOpen: (open: boolean) => void;
+  setHistoryOpen: (open: boolean) => void;
+  setAiDrawerOpen: (open: boolean) => void;
   setActiveMonitors: (monitors: MonitorSessionInfo[]) => void;
   setWebrtcActive: (active: boolean) => void;
 
@@ -204,6 +212,20 @@ interface EditorState {
   setTheme: (themeId: string) => void;
   setCanvasGrid: (grid: CanvasGridType) => void;
 
+  // Slides & AI & History actions
+  setSlides: (slides: PresentationSlide[]) => void;
+  addSlide: (nodeIds: string[], title?: string, speakerNote?: string) => void;
+  updateSlide: (slideId: string, patch: Partial<PresentationSlide>) => void;
+  deleteSlide: (slideId: string) => void;
+  moveSlide: (slideId: string, dir: -1 | 1) => void;
+  applyAiBrainstorm: (parentId: string, items: string[]) => void;
+  applyAiMindMapTree: (parentId: string, tree: AiTreeNode[]) => void;
+  applyAiCluster: (
+    parentId: string,
+    clusters: Array<{ title: string; childIds: string[]; color?: string }>
+  ) => void;
+  replaceDocumentFromRestore: (doc: MindMapDocument) => void;
+
   // Workshop controls (synced across peers & monitor)
   startTimer: (durationSec: number, label?: string) => void;
   pauseTimer: () => void;
@@ -255,6 +277,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   comments: [],
   commentDrawerOpen: false,
   shareModalOpen: false,
+  presentationOpen: false,
+  historyOpen: false,
+  aiDrawerOpen: false,
   activeMonitors: [],
   webrtcActive: false,
   canUndo: false,
@@ -333,6 +358,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       comments: [],
       commentDrawerOpen: false,
       shareModalOpen: false,
+      presentationOpen: false,
+      historyOpen: false,
+      aiDrawerOpen: false,
       activeMonitors: [],
       webrtcActive: false,
       canUndo: false,
@@ -372,6 +400,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       comments: [],
       commentDrawerOpen: false,
       shareModalOpen: false,
+      presentationOpen: false,
+      historyOpen: false,
+      aiDrawerOpen: false,
       activeMonitors: [],
       webrtcActive: false,
       canUndo: false,
@@ -433,6 +464,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })),
   setCommentDrawerOpen: (commentDrawerOpen) => set({ commentDrawerOpen }),
   setShareModalOpen: (shareModalOpen) => set({ shareModalOpen }),
+  setPresentationOpen: (presentationOpen) => set({ presentationOpen }),
+  setHistoryOpen: (historyOpen) => set({ historyOpen }),
+  setAiDrawerOpen: (aiDrawerOpen) => set({ aiDrawerOpen }),
   setActiveMonitors: (activeMonitors) => set({ activeMonitors }),
   setWebrtcActive: (webrtcActive) => set({ webrtcActive }),
 
@@ -975,6 +1009,211 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setCanvasGrid: (canvasGrid) => {
     get().mutateDoc((draft) => {
       draft.meta.canvasGrid = canvasGrid;
+    });
+  },
+
+  // Slides & AI & History actions
+  setSlides: (slides) => {
+    get().mutateDoc((draft) => {
+      draft.slides = slides;
+    });
+  },
+
+  addSlide: (nodeIds, title, speakerNote) => {
+    get().mutateDoc((draft) => {
+      const list = draft.slides ? [...draft.slides] : [];
+      list.push({
+        id: uid('sl'),
+        title: title || `スライド ${list.length + 1}`,
+        nodeIds,
+        speakerNote: speakerNote || '',
+      });
+      draft.slides = list;
+    });
+  },
+
+  updateSlide: (slideId, patch) => {
+    get().mutateDoc((draft) => {
+      if (!draft.slides) return;
+      draft.slides = draft.slides.map((s) => (s.id === slideId ? { ...s, ...patch } : s));
+    });
+  },
+
+  deleteSlide: (slideId) => {
+    get().mutateDoc((draft) => {
+      if (!draft.slides) return;
+      draft.slides = draft.slides.filter((s) => s.id !== slideId);
+    });
+  },
+
+  moveSlide: (slideId, dir) => {
+    get().mutateDoc((draft) => {
+      if (!draft.slides) return;
+      const idx = draft.slides.findIndex((s) => s.id === slideId);
+      const nextIdx = idx + dir;
+      if (idx < 0 || nextIdx < 0 || nextIdx >= draft.slides.length) return;
+      const arr = [...draft.slides];
+      const [item] = arr.splice(idx, 1);
+      arr.splice(nextIdx, 0, item);
+      draft.slides = arr;
+    });
+  },
+
+  applyAiBrainstorm: (parentId, items) => {
+    const clean = items.map((t) => t.trim()).filter(Boolean);
+    if (clean.length === 0) return;
+    get().mutateDoc((draft) => {
+      const parent = draft.nodes[parentId];
+      if (!parent) return;
+      parent.collapsed = false;
+      const kids = Object.values(draft.nodes).filter((n) => n.parentId === parentId);
+      let nextOrder = makeOrderAfter(kids);
+      let rightCount = kids.filter((k) => k.side !== 'left').length;
+      let leftCount = kids.filter((k) => k.side === 'left').length;
+
+      for (const text of clean) {
+        let side: 'left' | 'right' | undefined = parent.side;
+        if (parent.parentId === null && !parent.isFloating) {
+          if (rightCount <= leftCount) {
+            side = 'right';
+            rightCount++;
+          } else {
+            side = 'left';
+            leftCount++;
+          }
+        }
+        const id = uid('n');
+        draft.nodes[id] = {
+          id,
+          parentId,
+          side,
+          positionMode: 'auto',
+          order: nextOrder,
+          text,
+          collapsed: false,
+          style: {},
+        };
+        nextOrder = `${nextOrder}a`;
+      }
+    });
+  },
+
+  applyAiMindMapTree: (parentId, tree) => {
+    if (!tree || tree.length === 0) return;
+    get().mutateDoc((draft) => {
+      const rootTarget = draft.nodes[parentId];
+      if (!rootTarget) return;
+      rootTarget.collapsed = false;
+
+      const insertLevel = (pId: string, items: AiTreeNode[], depth: number) => {
+        const pNode = draft.nodes[pId];
+        if (!pNode) return;
+        const existing = Object.values(draft.nodes).filter((n) => n.parentId === pId);
+        let order = makeOrderAfter(existing);
+        let rightCount = existing.filter((k) => k.side !== 'left').length;
+        let leftCount = existing.filter((k) => k.side === 'left').length;
+
+        for (const item of items) {
+          const text = String(item.text || '').trim();
+          if (!text) continue;
+          let side: 'left' | 'right' | undefined = pNode.side;
+          if (pNode.parentId === null && !pNode.isFloating) {
+            if (rightCount <= leftCount) {
+              side = 'right';
+              rightCount++;
+            } else {
+              side = 'left';
+              leftCount++;
+            }
+          }
+          const nid = uid('n');
+          draft.nodes[nid] = {
+            id: nid,
+            parentId: pId,
+            side,
+            positionMode: 'auto',
+            order,
+            text,
+            collapsed: false,
+            style: depth === 0 ? { bold: true } : {},
+          };
+          order = `${order}a`;
+          if (Array.isArray(item.children) && item.children.length > 0 && depth < 4) {
+            insertLevel(nid, item.children, depth + 1);
+          }
+        }
+      };
+
+      insertLevel(parentId, tree, 0);
+    });
+  },
+
+  applyAiCluster: (parentId, clusters) => {
+    if (clusters.length === 0) return;
+    get().mutateDoc((draft) => {
+      const parent = draft.nodes[parentId];
+      if (!parent) return;
+      parent.collapsed = false;
+      if (!draft.boundaries) draft.boundaries = {};
+      const existingKids = Object.values(draft.nodes).filter((n) => n.parentId === parentId);
+      let catOrder = makeOrderAfter(existingKids);
+      let rightCount = existingKids.filter((k) => k.side !== 'left').length;
+      let leftCount = existingKids.filter((k) => k.side === 'left').length;
+
+      for (const cl of clusters) {
+        let side: 'left' | 'right' | undefined = parent.side;
+        if (parent.parentId === null && !parent.isFloating) {
+          if (rightCount <= leftCount) {
+            side = 'right';
+            rightCount++;
+          } else {
+            side = 'left';
+            leftCount++;
+          }
+        }
+        const catId = uid('n');
+        draft.nodes[catId] = {
+          id: catId,
+          parentId,
+          side,
+          positionMode: 'auto',
+          order: catOrder,
+          text: cl.title,
+          collapsed: false,
+          style: { bold: true },
+        };
+        catOrder = `${catOrder}a`;
+
+        let kidOrder = 'a0';
+        for (const cid of cl.childIds) {
+          const child = draft.nodes[cid];
+          if (!child || cid === parentId || cid === catId) continue;
+          child.parentId = catId;
+          child.side = side;
+          child.positionMode = 'auto';
+          delete child.manualOffset;
+          child.order = kidOrder;
+          kidOrder = `${kidOrder}a`;
+        }
+
+        const bId = uid('bnd');
+        draft.boundaries[bId] = {
+          id: bId,
+          rootNodeId: catId,
+          shape: 'rounded',
+          color: cl.color || '#6366f1',
+          label: cl.title,
+        };
+      }
+    });
+  },
+
+  replaceDocumentFromRestore: (restoredDoc) => {
+    const mapId = get().mapId;
+    if (!mapId) return;
+    get().loadDocument(mapId, restoredDoc, {
+      permission: get().permission,
+      shareToken: get().shareToken,
     });
   },
 

@@ -5,6 +5,7 @@ import type {
   MindMapDocument,
   MindMapMeta,
   MindNode,
+  PresentationSlide,
   WorkshopSession,
 } from '../types/mindmap';
 
@@ -191,12 +192,15 @@ export class MindYjsSession {
     const connections = this.yConnections.toJSON() as Record<string, MindConnection>;
     const boundaries = this.yBoundaries.toJSON() as Record<string, MindBoundary>;
     const session = this.ySession.toJSON() as WorkshopSession;
+    const rawSlides = this.yMeta.get('slides');
+    const slides = Array.isArray(rawSlides) ? (deepClone(rawSlides) as PresentationSlide[]) : undefined;
 
     return {
       meta,
       nodes,
       connections,
       boundaries,
+      slides: slides && slides.length > 0 ? slides : undefined,
       session: Object.keys(session).length > 0 ? session : undefined,
     };
   }
@@ -208,7 +212,13 @@ export class MindYjsSession {
 
   private applyDocInternal(nextDoc: MindMapDocument, origin: string): void {
     this.ydoc.transact(() => {
-      syncPlainMap(this.yMeta, nextDoc.meta as unknown as Record<string, unknown>);
+      const metaPayload: Record<string, unknown> = {
+        ...(nextDoc.meta as unknown as Record<string, unknown>),
+      };
+      if (nextDoc.slides && nextDoc.slides.length > 0) {
+        metaPayload.slides = nextDoc.slides;
+      }
+      syncPlainMap(this.yMeta, metaPayload);
 
       // Sync nodes (nested Y.Map per node for field-level CRDT merge)
       const nextNodes = nextDoc.nodes ?? {};

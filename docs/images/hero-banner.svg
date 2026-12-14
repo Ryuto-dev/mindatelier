@@ -30,44 +30,44 @@
   </pattern>
   <rect width="1200" height="360" rx="24" fill="url(#dots)"/>
 
-  <!-- Decorative Stylized Mind Map on Right -->
-  <g opacity="0.92">
-    <path d="M895 180 C935 180, 935 105, 985 105" stroke="#60a5fa" stroke-width="3" stroke-linecap="round"/>
-    <path d="M895 180 C940 180, 940 180, 995 180" stroke="#a78bfa" stroke-width="3" stroke-linecap="round"/>
-    <path d="M895 180 C935 180, 935 255, 985 255" stroke="#f472b6" stroke-width="3" stroke-linecap="round"/>
+  <!-- Decorative Stylized Mind Map on Right (x=760..1174, cleanly separated from left copy) -->
+  <g opacity="0.94">
+    <path d="M876 180 C920 180, 920 105, 974 105" stroke="#60a5fa" stroke-width="3" stroke-linecap="round"/>
+    <path d="M876 180 C925 180, 925 180, 982 180" stroke="#a78bfa" stroke-width="3" stroke-linecap="round"/>
+    <path d="M876 180 C920 180, 920 255, 974 255" stroke="#f472b6" stroke-width="3" stroke-linecap="round"/>
 
     <!-- Stems & Hollow Junction Rings -->
-    <path d="M1070 105 L1094 105" stroke="#60a5fa" stroke-width="2.2"/>
-    <path d="M1094 105 C1112 105, 1112 80, 1132 80" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
-    <path d="M1094 105 C1112 105, 1112 130, 1132 130" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="1094" cy="105" r="5" fill="#0f172a" stroke="#60a5fa" stroke-width="2.4"/>
+    <path d="M1066 105 L1090 105" stroke="#60a5fa" stroke-width="2.2"/>
+    <path d="M1090 105 C1108 105, 1108 80, 1128 80" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
+    <path d="M1090 105 C1108 105, 1108 130, 1128 130" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="1090" cy="105" r="5" fill="#0f172a" stroke="#60a5fa" stroke-width="2.4"/>
 
-    <path d="M1076 255 L1098 255" stroke="#f472b6" stroke-width="2.2"/>
-    <path d="M1098 255 C1114 255, 1114 232, 1132 232" stroke="#f472b6" stroke-width="2" stroke-linecap="round"/>
-    <path d="M1098 255 C1114 255, 1114 278, 1132 278" stroke="#f472b6" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="1098" cy="255" r="5" fill="#0f172a" stroke="#f472b6" stroke-width="2.4"/>
+    <path d="M1072 255 L1094 255" stroke="#f472b6" stroke-width="2.2"/>
+    <path d="M1094 255 C1110 255, 1110 232, 1128 232" stroke="#f472b6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M1094 255 C1110 255, 1110 278, 1128 278" stroke="#f472b6" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="1094" cy="255" r="5" fill="#0f172a" stroke="#f472b6" stroke-width="2.4"/>
 
     <!-- Stylized Nodes -->
-    <rect x="780" y="158" width="118" height="44" rx="12" fill="#1e293b" stroke="#818cf8" stroke-width="2"/>
-    <text x="839" y="185" text-anchor="middle" fill="#f8fafc" font-family="Inter, Noto Sans JP, sans-serif" font-size="14" font-weight="700">MindAtelier</text>
+    <rect x="760" y="158" width="118" height="44" rx="12" fill="#1e293b" stroke="#818cf8" stroke-width="2"/>
+    <text x="819" y="185" text-anchor="middle" fill="#f8fafc" font-family="Inter, Noto Sans JP, sans-serif" font-size="14" font-weight="700">MindAtelier</text>
 
-    <rect x="982" y="91" width="90" height="28" rx="8" fill="#1e293b" stroke="#60a5fa" stroke-width="1.5"/>
-    <text x="1027" y="109" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">Zero-Config</text>
+    <rect x="974" y="91" width="92" height="28" rx="8" fill="#1e293b" stroke="#60a5fa" stroke-width="1.5"/>
+    <text x="1020" y="109" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">Zero-Config</text>
 
-    <rect x="992" y="166" width="112" height="28" rx="8" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5"/>
-    <text x="1048" y="184" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">IME &amp; 爆速操作</text>
+    <rect x="982" y="166" width="122" height="28" rx="8" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="1043" y="184" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">Yjs + Gemini AI</text>
 
-    <rect x="982" y="241" width="96" height="28" rx="8" fill="#1e293b" stroke="#f472b6" stroke-width="1.5"/>
-    <text x="1030" y="259" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">PHP + SQLite</text>
+    <rect x="974" y="241" width="98" height="28" rx="8" fill="#1e293b" stroke="#f472b6" stroke-width="1.5"/>
+    <text x="1023" y="259" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">PHP + SQLite</text>
 
-    <rect x="1130" y="69" width="44" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
-    <rect x="1130" y="119" width="44" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
-    <rect x="1130" y="221" width="44" height="22" rx="6" fill="#0f172a" stroke="#f472b6" stroke-width="1.2"/>
-    <rect x="1130" y="267" width="44" height="22" rx="6" fill="#0f172a" stroke="#f472b6" stroke-width="1.2"/>
+    <rect x="1126" y="69" width="44" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
+    <rect x="1126" y="119" width="44" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
+    <rect x="1126" y="221" width="44" height="22" rx="6" fill="#0f172a" stroke="#f472b6" stroke-width="1.2"/>
+    <rect x="1126" y="267" width="44" height="22" rx="6" fill="#0f172a" stroke="#f472b6" stroke-width="1.2"/>
   </g>
 
-  <!-- Left Brand & Title -->
-  <g transform="translate(64, 72)">
+  <!-- Left Brand & Title (kept cleanly within x=64..620) -->
+  <g transform="translate(64, 58)">
     <rect width="64" height="64" rx="18" fill="url(#emblemGrad)"/>
     <circle cx="32" cy="32" r="7" fill="#ffffff"/>
     <circle cx="17" cy="20" r="4" fill="#ffffff" fill-opacity="0.92"/>
@@ -77,17 +77,20 @@
     <path d="M26.5 28L19.8 22.4M37.5 28L44.2 22.4M26.5 36L19.8 41.6M37.5 36L44.2 41.6" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
   </g>
 
-  <text x="148" y="116" fill="#ffffff" font-family="Inter, Noto Sans JP, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.02em">MindAtelier</text>
+  <text x="148" y="102" fill="#ffffff" font-family="Inter, Noto Sans JP, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.02em">MindAtelier</text>
 
-  <text x="64" y="176" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="20" font-weight="600">
-    Zipを解凍してPHPサーバーに置くだけ。完全無制限のセルフホスト型OSSマインドマップ
+  <text x="64" y="164" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="19" font-weight="600">
+    Zipを解凍してPHPサーバーに置くだけ。
   </text>
-  <text x="64" y="208" fill="#94a3b8" font-family="Inter, sans-serif" font-size="14" font-weight="500">
-    Zero-Config Self-Hosted Mind Mapping Workspace · Pure PHP 8.1+ &amp; SQLite · React + TypeScript
+  <text x="64" y="192" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="19" font-weight="600">
+    完全無制限のセルフホスト型OSSマインドマップ
+  </text>
+  <text x="64" y="224" fill="#94a3b8" font-family="Inter, sans-serif" font-size="13.5" font-weight="500">
+    Zero-Config Self-Hosted Mind Map · Pure PHP 8.1+ &amp; SQLite · Yjs CRDT · Gemini AI
   </text>
 
   <!-- Feature Pill Badges -->
-  <g transform="translate(64, 246)" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">
+  <g transform="translate(64, 260)" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">
     <rect x="0" y="0" width="146" height="32" rx="16" fill="#1e293b" stroke="#334155"/>
     <text x="73" y="20" text-anchor="middle" fill="#a5b4fc">Zero-Config Zip</text>
 

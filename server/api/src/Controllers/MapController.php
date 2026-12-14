@@ -151,6 +151,7 @@ final class MapController
 
         Database::syncFts($pdo, $id, $title, $plainText);
         Database::syncMapLinks($pdo, $user['id'], $id, $doc);
+        Database::maybeRecordSnapshot($pdo, $id, (string) $user['id'], (string) $user['name'], $doc, 'プロジェクト作成', true);
 
         $tagIds = [];
         if (!empty($body['tagIds']) && is_array($body['tagIds'])) {
@@ -262,6 +263,7 @@ final class MapController
         Database::syncFts($pdo, $mapId, $title, $plainText);
         if (isset($body['document']) && is_array($body['document'])) {
             Database::syncMapLinks($pdo, $user['id'], $mapId, $body['document']);
+            Database::maybeRecordSnapshot($pdo, $mapId, (string) $user['id'], (string) $user['name'], $body['document'], '編集保存', false);
         }
 
         $tagIds = null;

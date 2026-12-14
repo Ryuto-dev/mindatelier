@@ -1,4 +1,6 @@
 import type {
+  AdminSettingsResponse,
+  AiStatusInfo,
   BacklinkItem,
   EnvCheck,
   FolderItem,
@@ -15,6 +17,8 @@ import type {
   ShareMode,
   SharePermission,
   SiteInfo,
+  SnapshotDetail,
+  SnapshotSummary,
   SyncResponse,
   TagItem,
   TemplateItem,
@@ -611,5 +615,83 @@ export const api = {
 
   async deleteTemplate(id: string): Promise<void> {
     await request(`/templates/${id}`, { method: 'DELETE' });
+  },
+
+  // Version History (Snapshots & Time Machine)
+  async listHistory(mapId: string): Promise<{ snapshots: SnapshotSummary[] }> {
+    return request(`/maps/${mapId}/history`);
+  },
+
+  async getSnapshot(mapId: string, snapId: string): Promise<{ snapshot: SnapshotDetail }> {
+    return request(`/maps/${mapId}/history/${snapId}`);
+  },
+
+  async createCheckpoint(mapId: string, summary?: string): Promise<{ snapshot: SnapshotSummary }> {
+    return request(`/maps/${mapId}/history`, {
+      method: 'POST',
+      body: JSON.stringify({ summary }),
+    });
+  },
+
+  async restoreSnapshot(mapId: string, snapId: string): Promise<{ ok: boolean; document: MindMapDocument }> {
+    return request(`/maps/${mapId}/history/${snapId}/restore`, {
+      method: 'POST',
+    });
+  },
+
+  async cloneSnapshot(mapId: string, snapId: string): Promise<{ map: { id: string; title: string } }> {
+    return request(`/maps/${mapId}/history/${snapId}/clone`, {
+      method: 'POST',
+    });
+  },
+
+  // Server Shared AI Proxy
+  async getAiStatus(): Promise<AiStatusInfo> {
+    return request('/ai/status');
+  },
+
+  async aiProxy(payload: {
+    prompt: string;
+    model?: string;
+    jsonMode?: boolean;
+    action?: string;
+  }): Promise<{ text: string; model: string; remainingToday: number }> {
+    return request('/ai/proxy', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Admin Settings & Backup
+  async getAdminSettings(): Promise<AdminSettingsResponse> {
+    return request('/admin/settings');
+  },
+
+  async updateAdminSettings(payload: {
+    siteName?: string;
+    allowRegistration?: boolean;
+    embedFrameAncestors?: string;
+    maxUploadMb?: number;
+    sharedGeminiApiKey?: string;
+    sharedAiDailyLimit?: number;
+    sharedAiModel?: string;
+  }): Promise<AdminSettingsResponse> {
+    return request('/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  adminBackupUrl(): string {
+    return `${apiBase()}/admin/backup`;
+  },
+
+  async restoreAdminBackup(file: File): Promise<{ ok: boolean; restoredFiles: number }> {
+    const fd = new FormData();
+    fd.append('file', file);
+    return request('/admin/restore', {
+      method: 'POST',
+      body: fd,
+    });
   },
 };

@@ -243,6 +243,32 @@ CREATE TABLE IF NOT EXISTS rate_limits (
     attempts INTEGER NOT NULL DEFAULT 0,
     reset_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS map_snapshots (
+    id TEXT PRIMARY KEY,
+    map_id TEXT NOT NULL,
+    created_by TEXT,
+    author_name TEXT NOT NULL DEFAULT 'System',
+    summary TEXT NOT NULL DEFAULT '自動保存',
+    is_manual INTEGER NOT NULL DEFAULT 0,
+    node_count INTEGER NOT NULL DEFAULT 0,
+    document_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_snapshots_map_time ON map_snapshots(map_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL,
+    date_ymd TEXT NOT NULL,
+    model TEXT NOT NULL,
+    action TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_usage_user_date ON ai_usage_logs(user_id, date_ymd);
 SQL);
 
         // Safe column migrations for existing databases
@@ -264,6 +290,91 @@ SQL);
         } catch (\Throwable) {
             // Environments compiled without FTS5 automatically fall back to LIKE queries
         }
+    }
+
+    public static function getSetting(PDO $pdo, string $key, mixed $default = null): mixed
+    {
+        try {
+            $stmt = $pdo->prepare('SELECT value_json FROM settings WHERE key = ?');
+            $stmt->execute([$key]);
+            $raw = $stmt->fetchColumn();
+            if (!is_string($raw) || $raw === '') {
+                return $default;
+            }
+            $decoded = json_decode($raw, true);
+            return json_last_error() === JSON_ERROR_NONE ? $decoded : $default;
+        } catch (\Throwable) {
+            return $default;
+        }
+    }
+
+    public static function setSetting(PDO $pdo, string $key, mixed $value): void
+    {
+        $pdo->prepare('INSERT OR REPLACE INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)')
+            ->execute([$key, json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), time()]);
+    }
+
+    /**
+     * @param array<string, mixed> $doc
+     */
+    public static function maybeRecordSnapshot(
+        PDO $pdo,
+        string $mapId,
+        ?string $userId,
+        string $authorName,
+        array $doc,
+        string $summary = '自動保存',
+        bool $force = false
+    ): ?string {
+        $nodes = $doc['nodes'] ?? [];
+        $nodeCount = is_array($nodes) ? count($nodes) : 0;
+        $now = time();
+
+        if (!$force) {
+            $stmt = $pdo->prepare(
+                'SELECT created_at, node_count FROM map_snapshots WHERE map_id = ? ORDER BY created_at DESC LIMIT 1'
+            );
+            $stmt->execute([$mapId]);
+            $last = $stmt->fetch();
+            if (is_array($last)) {
+                $elapsed = $now - (int) $last['created_at'];
+                $diff = abs($nodeCount - (int) $last['node_count']);
+                if ($elapsed < 180 && $diff < 3) {
+                    return null;
+                }
+            }
+        }
+
+        $id = self::uuid();
+        $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $pdo->prepare(
+            'INSERT INTO map_snapshots (id, map_id, created_by, author_name, summary, is_manual, node_count, document_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $id,
+            $mapId,
+            $userId,
+            mb_substr($authorName ?: 'System', 0, 64),
+            mb_substr($summary ?: '自動保存', 0, 120),
+            $force ? 1 : 0,
+            $nodeCount,
+            $docJson,
+            $now,
+        ]);
+
+        // Prune automatic snapshots beyond 60 per map
+        $cntStmt = $pdo->prepare('SELECT COUNT(*) FROM map_snapshots WHERE map_id = ? AND is_manual = 0');
+        $cntStmt->execute([$mapId]);
+        if ((int) $cntStmt->fetchColumn() > 60) {
+            $pdo->prepare(
+                'DELETE FROM map_snapshots
+                 WHERE map_id = ? AND is_manual = 0 AND id NOT IN (
+                     SELECT id FROM map_snapshots WHERE map_id = ? AND is_manual = 0 ORDER BY created_at DESC LIMIT 60
+                 )'
+            )->execute([$mapId, $mapId]);
+        }
+
+        return $id;
     }
 
     public static function syncFts(PDO $pdo, string $mapId, string $title, string $plainText): void
