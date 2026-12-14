@@ -8,7 +8,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ryuto-dev/mindatelier/releases"><img src="https://img.shields.io/github/v/release/Ryuto-dev/mindatelier?style=flat-square&color=2563eb&label=Release" alt="Release" /></a>
+  <a href="https://mindatelier.vercel.app/"><img src="https://img.shields.io/badge/Live%20Demo-mindatelier.vercel.app-2563eb?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://github.com/Ryuto-dev/mindatelier/releases"><img src="https://img.shields.io/github/v/release/Ryuto-dev/mindatelier?style=flat-square&color=4f46e5&label=Release" alt="Release" /></a>
   <a href="https://github.com/Ryuto-dev/mindatelier/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ryuto-dev/mindatelier/release.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-7c3aed?style=flat-square" alt="License AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/PHP-8.1%2B-4F5B93?style=flat-square&logo=php&logoColor=white" alt="PHP 8.1+" />
@@ -23,11 +24,14 @@
 
 ## オンラインデモ（インストール不要・ローカル保存のみ）
 
-サーバーへデータを一切送信せず、お使いのブラウザ内（`localStorage`）だけで MindAtelier の操作感・プレゼン・履歴・テンプレート・エクスポートを体験できる **Vercel デモビルド（`VITE_DEMO_MODE=true`）** を同梱しています。
+👉 **[MindAtelier オンラインデモを今すぐ体験する (https://mindatelier.vercel.app/)](https://mindatelier.vercel.app/)**
 
-- **ワンクリックで自分の Vercel にデモ公開**:
+サーバーへデータを一切送信せず、お使いのブラウザ内（`localStorage`）だけで MindAtelier の操作感・プレゼン・履歴タイムマシン・テンプレート・エクスポートをそのまま体験できます（右上の「リセット」でいつでも初期状態へ戻せます）。
+
+> 本番セルフホスト（PHP 8.1+ / SQLite / リアルタイム共同編集 / Monitor 投影 / 共有リンク等）には [Releases](https://github.com/Ryuto-dev/mindatelier/releases) の Zip パッケージをご利用ください。
+
+- **自分用のデモをワンクリックでデプロイ**:
   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FRyuto-dev%2Fmindatelier)
-- リポジトリルートに [`vercel.json`](./vercel.json) が含まれているため、Vercel でこのリポジトリをインポートするだけで自動的に `frontend/dist-demo`（ブラウザ完結デモ版）がビルド・公開されます（※ デモ版はサーバーへ保存しない体験専用です。本番セルフホストには下の Releases Zip をご利用ください）。
 
 ---
 
