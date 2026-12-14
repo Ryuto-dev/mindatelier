@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 180) scale(280 220)">
+      <stop offset="0%" stop-color="#4f46e5" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#4f46e5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(990 175) scale(300 220)">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="emblemGrad" x1="0" y1="0" x2="72" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="50%" stop-color="#8b5cf6"/>
+      <stop offset="100%" stop-color="#ec4899"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="360" rx="24" fill="url(#bgGrad)"/>
+  <rect width="1200" height="360" rx="24" fill="url(#glowLeft)"/>
+  <rect width="1200" height="360" rx="24" fill="url(#glowRight)"/>
+
+  <!-- Subtle dot grid -->
+  <pattern id="dots" x="0" y="0" width="28" height="28" patternUnits="userSpaceOnUse">
+    <circle cx="2" cy="2" r="1" fill="#94a3b8" fill-opacity="0.16"/>
+  </pattern>
+  <rect width="1200" height="360" rx="24" fill="url(#dots)"/>
+
+  <!-- Decorative Stylized Mind Map on Right -->
+  <g opacity="0.92">
+    <path d="M895 180 C935 180, 935 105, 985 105" stroke="#60a5fa" stroke-width="3" stroke-linecap="round"/>
+    <path d="M895 180 C940 180, 940 180, 995 180" stroke="#a78bfa" stroke-width="3" stroke-linecap="round"/>
+    <path d="M895 180 C935 180, 935 255, 985 255" stroke="#f472b6" stroke-width="3" stroke-linecap="round"/>
+
+    <!-- Stems & Hollow Junction Rings -->
+    <path d="M1070 105 L1094 105" stroke="#60a5fa" stroke-width="2.2"/>
+    <path d="M1094 105 C1112 105, 1112 80, 1132 80" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
+    <path d="M1094 105 C1112 105, 1112 130, 1132 130" stroke="#60a5fa" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="1094" cy="105" r="5" fill="#0f172a" stroke="#60a5fa" stroke-width="2.4"/>
+
+    <path d="M1076 255 L1098 255" stroke="#f472b6" stroke-width="2.2"/>
+    <path d="M1098 255 C1114 255, 1114 232, 1132 232" stroke="#f472b6" stroke-width="2" stroke-linecap="round"/>
+    <path d="M1098 255 C1114 255, 1114 278, 1132 278" stroke="#f472b6" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="1098" cy="255" r="5" fill="#0f172a" stroke="#f472b6" stroke-width="2.4"/>
+
+    <!-- Stylized Nodes -->
+    <rect x="780" y="158" width="118" height="44" rx="12" fill="#1e293b" stroke="#818cf8" stroke-width="2"/>
+    <text x="839" y="185" text-anchor="middle" fill="#f8fafc" font-family="Inter, Noto Sans JP, sans-serif" font-size="14" font-weight="700">MindAtelier</text>
+
+    <rect x="982" y="91" width="90" height="28" rx="8" fill="#1e293b" stroke="#60a5fa" stroke-width="1.5"/>
+    <text x="1027" y="109" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">Zero-Config</text>
+
+    <rect x="992" y="166" width="112" height="28" rx="8" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="1048" y="184" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">IME &amp; 爆速操作</text>
+
+    <rect x="982" y="241" width="96" height="28" rx="8" fill="#1e293b" stroke="#f472b6" stroke-width="1.5"/>
+    <text x="1030" y="259" text-anchor="middle" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">PHP + SQLite</text>
+
+    <rect x="1130" y="69" width="44" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
+    <rect x="1130" y="119" width="44" height="22" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.2"/>
+    <rect x="1130" y="221" width="44" height="22" rx="6" fill="#0f172a" stroke="#f472b6" stroke-width="1.2"/>
+    <rect x="1130" y="267" width="44" height="22" rx="6" fill="#0f172a" stroke="#f472b6" stroke-width="1.2"/>
+  </g>
+
+  <!-- Left Brand & Title -->
+  <g transform="translate(64, 72)">
+    <rect width="64" height="64" rx="18" fill="url(#emblemGrad)"/>
+    <circle cx="32" cy="32" r="7" fill="#ffffff"/>
+    <circle cx="17" cy="20" r="4" fill="#ffffff" fill-opacity="0.92"/>
+    <circle cx="47" cy="20" r="4" fill="#ffffff" fill-opacity="0.92"/>
+    <circle cx="17" cy="44" r="4" fill="#ffffff" fill-opacity="0.92"/>
+    <circle cx="47" cy="44" r="4" fill="#ffffff" fill-opacity="0.92"/>
+    <path d="M26.5 28L19.8 22.4M37.5 28L44.2 22.4M26.5 36L19.8 41.6M37.5 36L44.2 41.6" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <text x="148" y="116" fill="#ffffff" font-family="Inter, Noto Sans JP, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.02em">MindAtelier</text>
+
+  <text x="64" y="176" fill="#e2e8f0" font-family="Inter, Noto Sans JP, sans-serif" font-size="20" font-weight="600">
+    Zipを解凍してPHPサーバーに置くだけ。完全無制限のセルフホスト型OSSマインドマップ
+  </text>
+  <text x="64" y="208" fill="#94a3b8" font-family="Inter, sans-serif" font-size="14" font-weight="500">
+    Zero-Config Self-Hosted Mind Mapping Workspace · Pure PHP 8.1+ &amp; SQLite · React + TypeScript
+  </text>
+
+  <!-- Feature Pill Badges -->
+  <g transform="translate(64, 246)" font-family="Inter, Noto Sans JP, sans-serif" font-size="12" font-weight="600">
+    <rect x="0" y="0" width="146" height="32" rx="16" fill="#1e293b" stroke="#334155"/>
+    <text x="73" y="20" text-anchor="middle" fill="#a5b4fc">Zero-Config Zip</text>
+
+    <rect x="158" y="0" width="118" height="32" rx="16" fill="#1e293b" stroke="#334155"/>
+    <text x="217" y="20" text-anchor="middle" fill="#7dd3fc">PHP + SQLite</text>
+
+    <rect x="288" y="0" width="144" height="32" rx="16" fill="#1e293b" stroke="#334155"/>
+    <text x="360" y="20" text-anchor="middle" fill="#6ee7b7">日本語IME完全対応</text>
+
+    <rect x="444" y="0" width="108" height="32" rx="16" fill="#1e293b" stroke="#334155"/>
+    <text x="498" y="20" text-anchor="middle" fill="#f9a8d4">AGPL-3.0</text>
+  </g>
+</svg>

@@ -1,43 +1,134 @@
-# MindAtelier
+<div align="center">
 
-> **MindMeister直系の爆速・洗練された操作感を、Zipを解凍してPHPサーバーに置くだけでセルフホストできるOSSマインドマップソフトウェア**
->
-> *A self-hosted, MindMeister-inspired OSS mind mapping platform — Zero-Config PHP + SQLite deployment.*
+![MindAtelier Hero Banner](docs/images/hero-banner.svg)
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](./LICENSE)
+<p align="center">
+  <strong>Zipを解凍してPHPサーバーに置くだけ。完全無制限のセルフホスト型OSSマインドマップ</strong><br/>
+  <sub>A Zero-Config, Self-Hosted, High-Functionality OSS Mind Mapping Workspace (PHP 8.1+ &amp; SQLite)</sub>
+</p>
 
----
+<p align="center">
+  <a href="https://github.com/Ryuto-dev/mindatelier/releases"><img src="https://img.shields.io/github/v/release/Ryuto-dev/mindatelier?style=flat-square&color=2563eb&label=Release" alt="Release" /></a>
+  <a href="https://github.com/Ryuto-dev/mindatelier/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ryuto-dev/mindatelier/release.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-7c3aed?style=flat-square" alt="License AGPL-3.0" /></a>
+  <img src="https://img.shields.io/badge/PHP-8.1%2B-4F5B93?style=flat-square&logo=php&logoColor=white" alt="PHP 8.1+" />
+  <img src="https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL + FTS5" />
+  <img src="https://img.shields.io/badge/React-19%20%2B%20TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="React 19 + TypeScript" />
+  <img src="https://img.shields.io/badge/PWA-Ready-10b981?style=flat-square" alt="PWA Ready" />
+</p>
 
-## コンセプト・特徴
-
-- **Zero-Config デプロイ（30秒セットアップ）**：配布Zipを解凍し、PHP 8.1+ 対応の共有レンタルサーバー（エックスサーバー、さくら、ロリポップ、ConoHa WING 等）へアップロードするだけ。MySQL・Node.js・Docker・SSH すべて不要。
-- **完全無制限（No Artificial Limits）**：プロジェクト数・キャンバス広さ・ノード数の制限なし。
-- **MindMeister直系のキーボード操作＆日本語IME完全対応**：
-  - `Tab`（子追加）、`Enter`（兄弟追加）、`↑↓←→`（空間フォーカス移動）、`Space`（開閉）、`F6`（中心復帰）
-  - 日本語IME変換確定時の誤発火を徹底ガード
-- **ハイブリッドレイアウト（自動整列 ＋ 手動配置）**：
-  - テキスト量・開閉に応じた自動衝突回避レイアウト（マインドマップ / 組織図 / ツリー）と、自由ドラッグによる手動オフセット配置・フローティングトピックを両立。
-- **双方向アウトライン同期 ＆ コマンドパレット (`Ctrl/⌘ + K`)**：マップ表示と箇条書きアウトラインを0msで同期編集（スプリット表示対応）。
-- **マルチデバイス・PWA対応**：トラックパッド慣性パン＆ピンチズーム、マウス操作、モバイルクイックバー対応。
-
-詳細仕様・今後のロードマップ（リアルタイム共同編集、Monitor/Observerコード投影、Google AI Studio BYOK連携、印刷エンジン等）は [docs/SPECIFICATION.md](./docs/SPECIFICATION.md) をご覧ください。
+</div>
 
 ---
 
-## クイックデプロイ（サーバーへの設置方法）
+## スクリーンショット
 
-1. [Releases](../../releases) から最新の `mindatelier-vX.Y.Z.zip` をダウンロードして解凍します。
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <strong>ライトモード（Atelier Pure）</strong><br/>
+      <img src="docs/images/editor-light.png" alt="MindAtelier Editor Light Mode" />
+    </td>
+    <td align="center" width="50%">
+      <strong>ダークモード（Midnight Dark）</strong><br/>
+      <img src="docs/images/editor-dark.png" alt="MindAtelier Editor Dark Mode" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <strong>ホーム・プロジェクト管理ダッシュボード（フォルダ / カラータグ / 全文検索 / SVGサムネイル）</strong><br/>
+      <img src="docs/images/dashboard.png" alt="MindAtelier Dashboard" width="82%" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## 主な特徴
+
+- **Zero-Config デプロイ（30秒セットアップ）**
+  - [Releases](https://github.com/Ryuto-dev/mindatelier/releases) から Zip をダウンロードして解凍し、PHP 8.1+ 対応の共有レンタルサーバー（エックスサーバー、さくら、ロリポップ、ConoHa WING 等）へアップロードするだけ。
+  - MySQL設定・Node.js・Docker・SSH・Composer はすべて不要です（SQLite WAL + FTS5 自動構成）。
+- **完全無制限のセルフホスト（No Artificial Limits）**
+  - プロジェクト数・キャンバスサイズ・ノード数に人為的な上限はありません。データはすべて自分のサーバーの `data/` に保存されます。
+- **洗練されたフローティングUI ＆ 直感操作**
+  - 純白＆ボーダーレス・タイポグラフィ、有機的なベジェ曲線と折りたたみ可能な中空リング `○`、選択ノード横のダイレクト `+` クイック追加ボタン、4アイランド構成のフローティングピルUIを採用。
+- **ハイブリッドレイアウト（自動整列 × 手動配置）**
+  - マインドマップ（放射状）・組織図（上下）・右展開ツリーの3構造に対応。ノードを他ノードへD&Dして親子付け替え、空白へD&Dして自由位置配置、`Shift`+D&Dや余白ダブルクリックでフローティングトピックも作成できます。
+- **日本語IME完全保護 ＆ キーボードファースト**
+  - `Tab`（子追加）・`Enter`（兄弟追加）・矢印移動・`Space`（開閉）・`F6`（中心復帰）を爆速実行。漢字変換確定の `Enter` や Safari の `compositionend` 直後誤爆を徹底ガード。
+- **双方向アウトライン同期 ＆ コマンドパレット (`Ctrl/⌘ + K`)**
+  - マップ表示・アウトライン表示・分割表示（左右同時）をリアルタイム同期。`Ctrl/⌘ + K` から全コマンド・ノードジャンプ・テーマ切替を即実行可能。
+- **ノート・エクスポート・マルチデバイス / PWA**
+  - ノード単位の Markdown ノート、Markdown / `.matelier.json` エクスポート、トラックパッド慣性パン＆ピンチズーム、モバイルクイックバー、PWAインストール対応。
+
+---
+
+## クイックデプロイ（Zipを解凍して置くだけ）
+
+1. [Releases](https://github.com/Ryuto-dev/mindatelier/releases) から最新の `mindatelier-vX.Y.Z.zip` をダウンロードして解凍します。
 2. 解凍された `mindatelier/` の中身一式を、FTP/SFTP等でサーバーの公開ディレクトリ（ルートまたは `/mindmap/` などのサブディレクトリ）へアップロードします。
-3. ブラウザで設置URLにアクセスすると **初回セットアップウィザード** が表示されます。管理者アカウント等を入力すれば即利用開始できます。
+3. ブラウザで設置URLにアクセスすると **初回セットアップウィザード** が表示されます。環境チェックを確認し、管理者アカウントを作成すれば即利用開始できます。
 
-> **動作要件**: PHP 8.1 以上（`pdo_sqlite`, `json`, `mbstring`, `fileinfo`, `openssl`）、Apache（`.htaccess` 同梱）または Nginx
+> **動作要件**: PHP 8.1 以上（`pdo_sqlite`, `json`, `mbstring`, `fileinfo`, `openssl`）／ Apache（`.htaccess` 同梱で即動作）または Nginx
+
+<details>
+<summary>Nginx を利用する場合の設定例</summary>
+
+```nginx
+location / {
+    try_files $uri $uri/ /index.php?$query_string;
+}
+
+location ^~ /data/ {
+    deny all;
+    return 403;
+}
+
+location ^~ /api/ {
+    try_files $uri /api/index.php?$query_string;
+}
+```
+
+</details>
 
 ---
 
-## ローカル開発手順
+## キーボードショートカット
+
+| ショートカット（Win / Mac） | 動作 |
+|---|---|
+| `Tab` | 子トピックを追加して即入力 |
+| `Enter` | 兄弟トピックを追加して即入力 |
+| `Shift + Enter` | ノード内で改行 |
+| `↑` `↓` `←` `→` | 空間方向に基づき隣接ノードへ移動 |
+| `Space` | サブツリーの折りたたみ / 展開 |
+| `Ctrl/⌘ + K` | コマンドパレットを開く |
+| `Ctrl/⌘ + \` | マップ / アウトライン表示切替 |
+| `Ctrl/⌘ + F` | マップ内ノード検索 |
+| `F` | ディープフォーカスモード（選択ブランチ以外を暗転） |
+| `F6` / `Ctrl/⌘ + Shift + H` | 中心トピックへ戻る / 全体フィット |
+| `Ctrl/⌘ + Z` / `Ctrl/⌘ + Shift + Z` | 元に戻す / やり直す |
+
+---
+
+## 開発ロードマップ
+
+| フェーズ | マイルストーン | 主な内容 |
+|---|---|---|
+| **Phase 1 (v0.1.0)** | **MVP・Zip即起動＆爆速エディタ** ✅ | Zero-Configセットアップ、認証、SQLite（WAL/FTS5）、ダッシュボード（フォルダ/タグ/検索）、無限キャンバス、自動＆手動ハイブリッドレイアウト、日本語IME完全保護、コマンドパレット、アウトライン同期、ライト/ダーク＋8種テーマ、PWA |
+| **Phase 2** | **チュートリアル・リッチノード・入出力＆印刷** | **インタラクティブ・チュートリアル（初回ガイドツアー）**、アイコン＆絵文字、画像・ファイル添付、関連線・境界線、タスク進捗集計、マップ間Wikiリンク、カスタムテンプレート、PNG/SVG/PDF/Mermaid出力＆印刷エンジン、FreeMind/XMind読込 |
+| **Phase 3** | **リアルタイム共同編集・Monitor/Observer** | Yjs CRDT同期（PHP適応型HTTP Delta + WebRTC P2P）、ライブカーソル、リンク共有＆権限管理、外部埋め込み（`<iframe>`）、ライブ投票＆タイマー、**Monitorモード（6桁コード大画面投影）**・**Observerモード** |
+| **Phase 4** | **プレゼン・履歴タイムマシン・BYOK AI** | プレゼンテーションモード、バージョン履歴タイムライン再生＆復元、**Google AI Studio（BYOK）連携AI機能**、管理画面バックアップ |
+
+詳細仕様は [docs/SPECIFICATION.md](./docs/SPECIFICATION.md) を参照してください。
+
+---
+
+## ローカル開発 ＆ 配布Zipビルド
 
 ```bash
-# 1. フロントエンド依存インストール＆開発ビルド
+# 1. フロントエンドの依存関係インストール＆ビルド
 cd frontend
 npm install
 npm run build
@@ -46,15 +137,20 @@ npm run build
 cd ..
 php -S 127.0.0.1:8787 -t server server/router.php
 
-# 3. Vite開発サーバー起動（HMR利用時）
-cd frontend
-npm run dev
+# 3. ブラウザで http://127.0.0.1:8787 を開く
 ```
 
-- 配布用Zipの生成：`node scripts/build-zip.mjs`（`releases/mindatelier-vX.Y.Z.zip` を出力）
+配布用Zipパッケージを手元で生成する場合：
+```bash
+node scripts/build-zip.mjs
+# => releases/mindatelier-vX.Y.Z.zip が出力されます
+```
 
 ---
 
-## ライセンス
+## コントリビュート ＆ セキュリティ
 
-[GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)
+- コントリビュートガイド: [CONTRIBUTING.md](./CONTRIBUTING.md)
+- 変更履歴: [CHANGELOG.md](./CHANGELOG.md)
+- セキュリティポリシー: [SECURITY.md](./SECURITY.md)
+- ライセンス: [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE)

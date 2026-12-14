@@ -560,7 +560,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                白紙をすぐ作成
+                新しいマップを作成
               </button>
             )}
           </div>
@@ -844,7 +844,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: 'blank', label: '白紙' },
+                      { id: 'blank', label: 'シンプル' },
                       { id: 'brainstorm', label: 'ブレスト' },
                       { id: 'meeting', label: '会議議事録' },
                     ] as const

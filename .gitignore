@@ -19,5 +19,6 @@ server/data/sessions/*
 .DS_Store
 Thumbs.db
 *.log
+*.tsbuildinfo
 .vscode/
 .idea/
