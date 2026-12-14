@@ -7,6 +7,7 @@ import {
   GitBranch,
   Italic,
   Link2,
+  MessageSquare,
   Minus,
   MoreHorizontal,
   Paintbrush,
@@ -86,6 +87,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const resetNodeLayout = useEditorStore((s) => s.resetNodeLayout);
   const deleteNode = useEditorStore((s) => s.deleteNode);
   const setCommandPaletteOpen = useEditorStore((s) => s.setCommandPaletteOpen);
+  const comments = useEditorStore((s) => s.comments);
+  const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
 
   const [popover, setPopover] = useState<ActivePopover>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -655,6 +658,22 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
           </div>
         )}
       </div>
+
+      {/* Comments Trigger */}
+      <button
+        type="button"
+        onClick={() => {
+          setPopover(null);
+          setCommentDrawerOpen(true);
+        }}
+        className="relative w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+        title="コメントを開く"
+      >
+        <MessageSquare className="w-4 h-4" />
+        {comments.filter((c) => c.nodeId === node.id && !c.resolved).length > 0 && (
+          <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-blue-500" />
+        )}
+      </button>
 
       <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
 

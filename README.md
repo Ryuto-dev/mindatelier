@@ -63,6 +63,11 @@
   - アイコン＆絵文字（`:emoji:`補完対応）、タスクチェックボックス＆親ノード進捗集計リング、画像/ファイル添付（D&D・クリップボード貼付対応）、Markdownノート、ブランチを囲む境界線、横断関連線、別マップへのポータルリンク＆被リンク（バックリンク）表示。
 - **豊富な入出力・印刷・カスタムテンプレート・PWAオフライン**
   - PNG (2x) / SVG / 印刷・PDF / Markdown / Mermaid / `.matelier.zip` 出力、`.matelier.zip` / `.mm` (FreeMind) / `.xmind` (XMind) / Markdown インポート、自作マップのテンプレート保存、IndexedDBオフライン編集キャッシュ、初回インタラクティブ・チュートリアル搭載。
+- **リアルタイム共同編集・Monitorコード投影・Observer / Embed・ワークショップ**
+  - `Yjs` CRDT（個人別 Undo/Redo）＋ PHP適応型 HTTP Delta Sync ＋ WebRTC DataChannel P2P 同期によるライブカーソル共同編集。
+  - **5段階権限リンク共有**（パスワード保護・有効期限・即失効再発行）、**Observer観戦リンク（`/observe/{token}`）**、外部Wiki/ブログ向け **`<iframe>` Embed（`/embed/{token}`）**。
+  - **Monitor 大画面投影モード（`/monitor`）**：ログイン不要で6桁コード＆QRコードを表示し、手元の「共有する」から即接続（Follow追従 / Spotlight固定 / Clean View / Freeze / Blackout）。
+  - ノードコメントスレッド＆解決管理、全端末同期ブレストタイマー、ライブ投票（ドットボーティング）搭載。
 
 ---
 
@@ -120,7 +125,7 @@ location ^~ /api/ {
 |---|---|---|
 | **Phase 1 (v0.1.0)** | **MVP・Zip即起動＆爆速エディタ** ✅ | Zero-Configセットアップ、認証、SQLite（WAL/FTS5）、ダッシュボード（フォルダ/タグ/検索）、無限キャンバス、自動＆手動ハイブリッドレイアウト、日本語IME完全保護、コマンドパレット、アウトライン同期、ライト/ダーク＋8種テーマ、PWA |
 | **Phase 2 (v0.2.0)** | **チュートリアル・リッチノード・入出力＆印刷** ✅ | インタラクティブ・チュートリアル、アイコン＆絵文字、画像・ファイル添付、関連線・境界線、タスク進捗集計、マップ間リンク＆バックリンク、カスタムテンプレート、PNG/SVG/PDF・印刷/Mermaid/`.matelier.zip`出力、FreeMind/XMind/MD読込、オフラインキャッシュ |
-| **Phase 3** | **リアルタイム共同編集・Monitor/Observer** | Yjs CRDT同期（PHP適応型HTTP Delta + WebRTC P2P）、ライブカーソル、リンク共有＆権限管理、外部埋め込み（`<iframe>`）、ライブ投票＆タイマー、**Monitorモード（6桁コード大画面投影）**・**Observerモード** |
+| **Phase 3 (v0.3.0)** | **リアルタイム共同編集・Monitor/Observer** ✅ | Yjs CRDT同期（PHP適応型HTTP Delta + WebRTC P2P）・個人別Undo/Redo、ライブカーソル、5段階権限リンク共有＆外部埋め込み（`<iframe>`）、ノードコメント、ライブ投票＆タイマー、**Monitorモード（6桁コード大画面投影）**・**Observerモード** |
 | **Phase 4** | **プレゼン・履歴タイムマシン・BYOK AI** | プレゼンテーションモード、バージョン履歴タイムライン再生＆復元、**Google AI Studio（BYOK）連携AI機能**、管理画面バックアップ |
 
 詳細仕様は [docs/SPECIFICATION.md](./docs/SPECIFICATION.md) を参照してください。

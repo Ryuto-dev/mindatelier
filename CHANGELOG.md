@@ -5,6 +5,25 @@ All notable changes to **MindAtelier** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- **Yjs CRDT Real-time Collaboration (`yjsBridge.ts` / `collabSync.ts` / `SyncController.php`)**:
+  - `Y.Doc` document state + `Y.UndoManager` per-user personal Undo/Redo (never reverting collaborators' edits).
+  - Adaptive HTTP Delta Sync (`map_updates` + SQLite WAL + automatic snapshot compaction) working cleanly on shared PHP hosting, plus automatic WebRTC DataChannel P2P acceleration (`webrtc_signals`) with live cursors and remote selection indicators.
+- **5-Level Link Sharing, Observer & Embed (`ShareController.php` / `AccessControl.php` / `ShareModal.tsx`)**:
+  - Link sharing with role-based permissions (`Owner`, `Editor`, `Commenter`, `Viewer`, `Observer`), optional password protection with rate limiting, expiration, copy control, and instant token regeneration.
+  - **Observer Mode (`/observe/{token}`)**: Login-free distraction-free viewer with Guided (host-following) and Free (pan/zoom + jump back to host) modes.
+  - **Embed Mode (`/embed/{token}`)**: Interactive `<iframe>` embed view with zoom/fit/fullscreen controls and conditional `Content-Security-Policy: frame-ancestors` headers (`server/index.php` & `.htaccess`).
+- **Monitor Mode (`/monitor` / `MonitorController.php` / `MonitorView.tsx` / `MonitorHostBar.tsx`)**:
+  - Login-free 6-digit pairing code + QR code display for TVs/projectors.
+  - Host projection controls for **Follow**, **Spotlight (Pin Node)**, **Presentation**, **Clean View**, **Freeze**, **Blackout**, and one-click disconnect.
+- **Node Comments (`CommentController.php` / `CommentDrawer.tsx`)**:
+  - Per-node comment threads with open count badges, resolve/reopen toggles, and deletion controls.
+- **Workshop Facilitation Tools (`WorkshopBar.tsx`)**:
+  - Shared **Brainstorm Timer** synced across peers and Monitor screens with Web Audio completion chime.
+  - **Live Dot Voting** supporting anonymous/named modes, configurable votes per participant, and real-time reveal rankings.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

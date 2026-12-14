@@ -20,6 +20,7 @@ import {
   Layers,
   Loader2,
   Maximize2,
+  MessageSquare,
   Minus,
   Moon,
   MoreHorizontal,
@@ -33,11 +34,15 @@ import {
   Search,
   Share2,
   Sun,
+  Timer,
   Undo2,
+  Vote,
   Workflow,
   X,
+  Zap,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { CollabSyncEngine } from '../engine/collabSync';
 import {
   exportToMarkdown,
   exportToMermaid,
@@ -48,16 +53,31 @@ import {
 } from '../engine/exporters';
 import { generateThumbnailSvg } from '../engine/layout';
 import { getCachedMap, getDirtyMaps, markMapClean } from '../engine/offlineCache';
-import { useEditorStore } from '../store/useEditorStore';
-import type { BacklinkItem, LayoutType, UserProfile, ViewMode } from '../types/mindmap';
+import {
+  getActiveYjsSession,
+  registerYjsUpdateListener,
+  useEditorStore,
+} from '../store/useEditorStore';
+import type {
+  BacklinkItem,
+  LayoutType,
+  PublicMapResponse,
+  SharePermission,
+  UserProfile,
+  ViewMode,
+} from '../types/mindmap';
 import { AppearanceModal } from './AppearanceModal';
 import { CommandPalette } from './CommandPalette';
+import { CommentDrawer } from './CommentDrawer';
 import { MindCanvas } from './MindCanvas';
 import { MobileQuickBar } from './MobileQuickBar';
+import { MonitorHostBar } from './MonitorHostBar';
 import { OutlineView } from './OutlineView';
 import { PrintModal } from './PrintModal';
 import { SearchBar } from './SearchBar';
+import { ShareModal } from './ShareModal';
 import { TutorialOverlay } from './TutorialOverlay';
+import { WorkshopBar } from './WorkshopBar';
 
 interface EditorProps {
   mapId: string;
@@ -68,6 +88,13 @@ interface EditorProps {
   onToggleWheelMode: () => void;
   onOpenMap: (mapId: string) => void;
   onBackHome: () => void;
+  shareContext?: {
+    token: string;
+    permission: SharePermission;
+    allowCopy: boolean;
+    initialPayload: PublicMapResponse;
+  };
+  initialMonitorCode?: string;
 }
 
 type ChromePopover =
@@ -76,7 +103,7 @@ type ChromePopover =
   | 'avatar'
   | 'viewSelect'
   | 'layers'
-  | 'share'
+  | 'workshop'
   | 'help'
   | 'backlinks'
   | null;
@@ -90,15 +117,30 @@ export const Editor: React.FC<EditorProps> = ({
   onToggleWheelMode,
   onOpenMap,
   onBackHome,
+  shareContext,
+  initialMonitorCode,
 }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [chromePopover, setChromePopover] = useState<ChromePopover>(null);
-  const [copiedMsg, setCopiedMsg] = useState('');
+  const [shareTab, setShareTab] = useState<'share' | 'observer' | 'embed' | 'monitor'>(
+    initialMonitorCode ? 'monitor' : 'share'
+  );
   const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);
   const [toastMsg, setToastMsg] = useState('');
+  const [initialSeq, setInitialSeq] = useState(0);
+  const [readyForSync, setReadyForSync] = useState(false);
 
   const doc = useEditorStore((s) => s.doc);
+  const permission = useEditorStore((s) => s.permission);
+  const clientId = useEditorStore((s) => s.clientId);
+  const peers = useEditorStore((s) => s.peers);
+  const comments = useEditorStore((s) => s.comments);
+  const commentDrawerOpen = useEditorStore((s) => s.commentDrawerOpen);
+  const shareModalOpen = useEditorStore((s) => s.shareModalOpen);
+  const webrtcActive = useEditorStore((s) => s.webrtcActive);
+  const canUndo = useEditorStore((s) => s.canUndo);
+  const canRedo = useEditorStore((s) => s.canRedo);
   const viewMode = useEditorStore((s) => s.viewMode);
   const focusMode = useEditorStore((s) => s.focusMode);
   const saveStatus = useEditorStore((s) => s.saveStatus);
@@ -110,6 +152,16 @@ export const Editor: React.FC<EditorProps> = ({
   const loadDocument = useEditorStore((s) => s.loadDocument);
   const resetStore = useEditorStore((s) => s.resetStore);
   const flushSave = useEditorStore((s) => s.flushSave);
+  const applyRemoteUpdates = useEditorStore((s) => s.applyRemoteUpdates);
+  const mergeServerVoteSession = useEditorStore((s) => s.mergeServerVoteSession);
+  const setPeers = useEditorStore((s) => s.setPeers);
+  const setComments = useEditorStore((s) => s.setComments);
+  const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
+  const setShareModalOpen = useEditorStore((s) => s.setShareModalOpen);
+  const setActiveMonitors = useEditorStore((s) => s.setActiveMonitors);
+  const setWebrtcActive = useEditorStore((s) => s.setWebrtcActive);
+  const startTimer = useEditorStore((s) => s.startTimer);
+  const startVoteSession = useEditorStore((s) => s.startVoteSession);
   const setTitle = useEditorStore((s) => s.setTitle);
   const setViewMode = useEditorStore((s) => s.setViewMode);
   const setLayoutType = useEditorStore((s) => s.setLayoutType);
@@ -124,6 +176,9 @@ export const Editor: React.FC<EditorProps> = ({
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const resetAllManualLayouts = useEditorStore((s) => s.resetAllManualLayouts);
+
+  const syncEngineRef = useRef<CollabSyncEngine | null>(null);
+  const lastCursorSentAtRef = useRef(0);
 
   const canvasControlsRef = useRef<{
     fitView: () => void;
@@ -141,6 +196,28 @@ export const Editor: React.FC<EditorProps> = ({
     setLoading(true);
     setLoadError('');
     setBacklinks([]);
+    setReadyForSync(false);
+
+    if (shareContext) {
+      const p = shareContext.initialPayload;
+      loadDocument(p.map.id, p.map.document, {
+        yjsState: p.map.yjsState,
+        permission: shareContext.permission,
+        shareToken: shareContext.token,
+      });
+      setInitialSeq(p.map.latestSeq ?? 0);
+      setReadyForSync(true);
+      setLoading(false);
+      api
+        .listComments(p.map.id, shareContext.token)
+        .then((res) => {
+          if (active) setComments(res.comments);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
 
     api
       .getMap(mapId)
@@ -148,16 +225,44 @@ export const Editor: React.FC<EditorProps> = ({
         if (!active) return;
         const cached = await getCachedMap(mapId);
         if (cached && cached.dirty && cached.updatedAt > res.map.updatedAt * 1000) {
-          loadDocument(res.map.id, cached.document);
+          loadDocument(res.map.id, cached.document, {
+            yjsState: res.map.yjsState,
+            permission: 'owner',
+          });
           void flushSave();
           showToast('オフライン編集内容を同期しました');
         } else {
-          loadDocument(res.map.id, res.map.document);
+          loadDocument(res.map.id, res.map.document, {
+            yjsState: res.map.yjsState,
+            permission: 'owner',
+          });
         }
+        setInitialSeq(res.map.latestSeq ?? 0);
+        setReadyForSync(true);
+
+        if (initialMonitorCode) {
+          setShareTab('monitor');
+          setShareModalOpen(true);
+        }
+
         api
           .getBacklinks(mapId)
           .then((bl) => {
             if (active) setBacklinks(bl.backlinks);
+          })
+          .catch(() => {});
+
+        api
+          .listComments(mapId)
+          .then((cm) => {
+            if (active) setComments(cm.comments);
+          })
+          .catch(() => {});
+
+        api
+          .listActiveMonitors(mapId)
+          .then((ms) => {
+            if (active) setActiveMonitors(ms.monitors);
           })
           .catch(() => {});
       })
@@ -178,7 +283,81 @@ export const Editor: React.FC<EditorProps> = ({
     return () => {
       active = false;
     };
-  }, [mapId, loadDocument, flushSave, showToast]);
+  }, [
+    mapId,
+    shareContext,
+    initialMonitorCode,
+    loadDocument,
+    flushSave,
+    setComments,
+    setActiveMonitors,
+    setShareModalOpen,
+    showToast,
+  ]);
+
+  // Mount Yjs + Adaptive HTTP Delta + WebRTC P2P CollabSyncEngine
+  useEffect(() => {
+    if (!readyForSync) return;
+    const isReadOnly = permission !== 'owner' && permission !== 'editor';
+    const engine = new CollabSyncEngine({
+      mapId,
+      shareToken: shareContext?.token ?? null,
+      clientId,
+      userName: user.name,
+      avatarColor: user.avatarColor || '#4f46e5',
+      initialSeq,
+      readOnly: isReadOnly,
+      getState: () => {
+        const st = useEditorStore.getState();
+        const yjs = getActiveYjsSession();
+        return {
+          doc: st.doc,
+          yjsState: yjs ? yjs.encodeFullStateB64() : undefined,
+          thumbnailSvg: st.doc ? generateThumbnailSvg(st.doc) : undefined,
+          selectedNodeId: st.selectedNodeId,
+          camera: st.camera,
+        };
+      },
+      onRemoteUpdates: (updates) => applyRemoteUpdates(updates),
+      onPeersChange: (nextPeers) => setPeers(nextPeers),
+      onVoteSession: (vs) => mergeServerVoteSession(vs),
+      onWebRtcStatus: (active) => setWebrtcActive(active),
+    });
+
+    syncEngineRef.current = engine;
+    registerYjsUpdateListener((u) => engine.queueLocalUpdate(u));
+
+    return () => {
+      registerYjsUpdateListener(null);
+      engine.destroy();
+      syncEngineRef.current = null;
+    };
+  }, [
+    readyForSync,
+    mapId,
+    shareContext?.token,
+    clientId,
+    user.name,
+    user.avatarColor,
+    initialSeq,
+    permission,
+    applyRemoteUpdates,
+    setPeers,
+    mergeServerVoteSession,
+    setWebrtcActive,
+  ]);
+
+  // Refresh comments periodically when collaborating
+  useEffect(() => {
+    if (!readyForSync || (peers.length === 0 && !commentDrawerOpen)) return;
+    const iv = window.setInterval(() => {
+      void api
+        .listComments(mapId, shareContext?.token ?? null)
+        .then((res) => setComments(res.comments))
+        .catch(() => {});
+    }, 5500);
+    return () => window.clearInterval(iv);
+  }, [readyForSync, mapId, shareContext?.token, peers.length, commentDrawerOpen, setComments]);
 
   // Auto-flush dirty offline maps when returning online
   useEffect(() => {
@@ -304,6 +483,11 @@ export const Editor: React.FC<EditorProps> = ({
     viewMode === 'outline' ? 'アウトライン' : viewMode === 'split' ? '分割表示' : 'マップ表示';
 
   const safeFileBase = (doc.meta.title || 'mindatelier').replace(/[\\/:*?"<>|]/g, '_');
+  const isOwner = permission === 'owner';
+  const canEdit = permission === 'owner' || permission === 'editor';
+  const canExport = isOwner || (shareContext?.allowCopy ?? true);
+  const voterKey = shareContext ? `guest-${clientId}` : `user-${user.id}`;
+  const openCommentCount = comments.filter((c) => !c.resolved).length;
 
   return (
     <div
@@ -322,6 +506,20 @@ export const Editor: React.FC<EditorProps> = ({
           >
             <MindCanvas
               wheelMode={wheelMode}
+              readOnly={!canEdit}
+              voterKey={voterKey}
+              attachmentUrlResolver={
+                shareContext
+                  ? (attId) => api.publicAttachmentUrl(shareContext.token, attId)
+                  : undefined
+              }
+              onCursorMove={(wx, wy) => {
+                const now = Date.now();
+                if (now - lastCursorSentAtRef.current > 90) {
+                  lastCursorSentAtRef.current = now;
+                  syncEngineRef.current?.updateCursor(wx, wy);
+                }
+              }}
               onOpenPortalMap={(id) => void handleJumpMap(id)}
               onLayoutReady={(controls) => {
                 canvasControlsRef.current = controls;
@@ -424,6 +622,7 @@ export const Editor: React.FC<EditorProps> = ({
         {/* Editable Map Title */}
         <input
           type="text"
+          readOnly={!canEdit}
           value={doc.meta.title}
           onChange={(e) => setTitle(e.target.value)}
           className="bg-transparent text-sm font-bold px-1.5 py-1 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-32 sm:w-44 truncate"
@@ -537,26 +736,138 @@ export const Editor: React.FC<EditorProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="absolute top-3.5 right-3.5 z-30 flex items-center gap-2.5"
       >
-        {/* Top-Right Pill A: Undo / Redo / Focus */}
+        {/* Top-Right Pill A: Presence / Undo / Redo / Workshop / Comments / Focus */}
         <div className="hidden sm:flex ma-pill rounded-2xl px-1.5 py-1.5 items-center gap-0.5">
+          {peers.length > 0 && (
+            <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-slate-200 dark:border-slate-700">
+              <div className="flex -space-x-1.5">
+                {peers.slice(0, 4).map((p) => (
+                  <span
+                    key={p.clientId}
+                    style={{ backgroundColor: p.avatarColor }}
+                    title={`${p.userName} (${p.role})`}
+                    className="w-6 h-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-slate-900"
+                  >
+                    {p.userName.slice(0, 1).toUpperCase()}
+                  </span>
+                ))}
+              </div>
+              {webrtcActive && (
+                <span title="WebRTC P2P 直接同期中" className="text-emerald-500">
+                  <Zap className="w-3.5 h-3.5" />
+                </span>
+              )}
+            </div>
+          )}
+
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                disabled={!canUndo && undoLen === 0}
+                onClick={undo}
+                className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                title="元に戻す (Ctrl/⌘ + Z)"
+              >
+                <Undo2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={!canRedo && redoLen === 0}
+                onClick={redo}
+                className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                title="やり直す (Ctrl/⌘ + Shift + Z)"
+              >
+                <Redo2 className="w-4 h-4" />
+              </button>
+
+              {/* Workshop Timer & Live Voting */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => togglePopover('workshop')}
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                    chromePopover === 'workshop' || doc.session?.timer || doc.session?.voteSession
+                      ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                  title="ワークショップ（タイマー・ライブ投票）"
+                >
+                  <Timer className="w-4 h-4" />
+                </button>
+
+                {chromePopover === 'workshop' && (
+                  <div className="absolute right-0 top-full mt-2 w-60 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs space-y-3">
+                    <div>
+                      <div className="font-bold text-[10px] uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                        <Timer className="w-3 h-3" /> ブレストタイマー
+                      </div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {[1, 3, 5, 10].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              startTimer(m * 60, 'ブレインストーミング');
+                              setChromePopover(null);
+                            }}
+                            className="py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500 hover:text-white font-semibold cursor-pointer"
+                          >
+                            {m}分
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-1.5">
+                      <div className="font-bold text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                        <Vote className="w-3 h-3" /> ライブ投票 (ドットボーティング)
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startVoteSession(3, true);
+                          setChromePopover(null);
+                        }}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-semibold text-left cursor-pointer"
+                      >
+                        匿名投票を開始（1人 3票）
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          startVoteSession(5, false);
+                          setChromePopover(null);
+                        }}
+                        className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-left cursor-pointer"
+                      >
+                        記名投票を開始（1人 5票）
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* Comments Drawer Toggle */}
           <button
             type="button"
-            disabled={undoLen === 0}
-            onClick={undo}
-            className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-            title="元に戻す (Ctrl/⌘ + Z)"
+            onClick={() => setCommentDrawerOpen(!commentDrawerOpen)}
+            className={`relative w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+              commentDrawerOpen
+                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+            }`}
+            title="コメント"
           >
-            <Undo2 className="w-4 h-4" />
+            <MessageSquare className="w-4 h-4" />
+            {openCommentCount > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center">
+                {openCommentCount}
+              </span>
+            )}
           </button>
-          <button
-            type="button"
-            disabled={redoLen === 0}
-            onClick={redo}
-            className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-            title="やり直す (Ctrl/⌘ + Shift + Z)"
-          >
-            <Redo2 className="w-4 h-4" />
-          </button>
+
           <button
             type="button"
             onClick={toggleFocusMode}
@@ -574,7 +885,8 @@ export const Editor: React.FC<EditorProps> = ({
         {/* Top-Right Pill B: Export / Fit / Share / Avatar */}
         <div className="ma-pill rounded-2xl px-1.5 py-1.5 flex items-center gap-1">
           {/* Rich Export & Print Popover */}
-          <div className="relative">
+          {canExport && (
+            <div className="relative">
             <button
               type="button"
               onClick={() => togglePopover('export')}
@@ -682,6 +994,7 @@ export const Editor: React.FC<EditorProps> = ({
               </div>
             )}
           </div>
+          )}
 
           {/* Quick Fit View */}
           <button
@@ -693,16 +1006,30 @@ export const Editor: React.FC<EditorProps> = ({
             <Maximize2 className="w-4 h-4" />
           </button>
 
-          {/* Primary Blue Share Button */}
-          <button
-            type="button"
-            onClick={() => togglePopover('share')}
-            className="h-8 px-3 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-          >
-            <Share2 className="w-3.5 h-3.5 sm:hidden" />
-            <span>共有する</span>
-            <ChevronDown className="w-3.5 h-3.5 opacity-80" />
-          </button>
+          {/* Primary Blue Share Button or Shared Role Badge */}
+          {isOwner ? (
+            <button
+              type="button"
+              onClick={() => {
+                setChromePopover(null);
+                setShareTab('share');
+                setShareModalOpen(true);
+              }}
+              className="h-8 px-3 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 sm:hidden" />
+              <span>共有する</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-80" />
+            </button>
+          ) : (
+            <span className="h-8 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center text-slate-600 dark:text-slate-300">
+              {permission === 'editor'
+                ? '共同編集'
+                : permission === 'commenter'
+                ? 'コメント・投票'
+                : '閲覧専用'}
+            </span>
+          )}
 
           {/* User Avatar Circle */}
           <div className="relative">
@@ -947,54 +1274,15 @@ export const Editor: React.FC<EditorProps> = ({
         </div>
       )}
 
-      {/* Share / Quick Copy Modal */}
-      {chromePopover === 'share' && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/35 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setChromePopover(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">共有とエクスポート</h3>
-              <button
-                type="button"
-                onClick={() => setChromePopover(null)}
-                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              リアルタイム共同編集リンク・Observer観戦リンク・Monitorコード投影は Phase 3 で実装予定です。現在も下のボタンからマップ内容を即座に共有・書き出しできます。
-            </p>
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(exportToMarkdown(doc));
-                  setCopiedMsg('Markdownをコピーしました');
-                  window.setTimeout(() => setCopiedMsg(''), 2000);
-                }}
-                className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-              >
-                {copiedMsg || 'アウトライン（Markdown）をクリップボードにコピー'}
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  const blob = await exportToPortableZip(doc, mapId);
-                  triggerBlobDownload(`${safeFileBase}.matelier.zip`, blob);
-                }}
-                className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
-              >
-                添付ファイル込みパッケージ (.matelier.zip) として保存
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Share / Observer / Embed / Monitor Modal */}
+      {isOwner && (
+        <ShareModal
+          mapId={mapId}
+          open={shareModalOpen}
+          initialTab={shareTab}
+          initialMonitorCode={initialMonitorCode}
+          onClose={() => setShareModalOpen(false)}
+        />
       )}
 
       {/* Shortcuts Help Modal */}
@@ -1053,10 +1341,13 @@ export const Editor: React.FC<EditorProps> = ({
         </div>
       )}
 
+      <WorkshopBar voterKey={voterKey} />
+      {isOwner && <MonitorHostBar />}
+      <CommentDrawer authorName={user.name} authorColor={user.avatarColor || '#4f46e5'} />
       <TutorialOverlay />
       <PrintModal />
       <SearchBar onFocusNode={(id) => canvasControlsRef.current?.focusNode(id)} />
-      <MobileQuickBar />
+      {canEdit && <MobileQuickBar />}
       <CommandPalette
         appTheme={appTheme}
         onToggleAppTheme={() =>

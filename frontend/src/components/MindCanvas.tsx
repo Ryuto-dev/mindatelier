@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   Check,
   ExternalLink,
   FileText,
+  MessageSquare,
   Paperclip,
   Plus,
+  ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
@@ -17,16 +20,27 @@ import {
 } from '../engine/layout';
 import { getThemeById } from '../engine/themes';
 import { isGlobalImeComposing, useImeGuard } from '../engine/ime';
-import { useEditorStore } from '../store/useEditorStore';
+import { useEditorStore, type CameraState } from '../store/useEditorStore';
+import type { MindMapDocument, PeerPresence } from '../types/mindmap';
 import { FloatingToolbar } from './FloatingToolbar';
 
 interface MindCanvasProps {
   wheelMode: 'trackpad' | 'mouse';
+  externalDoc?: MindMapDocument | null;
+  externalCamera?: CameraState | null;
+  readOnly?: boolean;
+  canVote?: boolean;
+  cleanView?: boolean;
+  disablePanZoom?: boolean;
+  voterKey?: string;
+  attachmentUrlResolver?: (attId: string) => string;
+  onCursorMove?: (worldX: number, worldY: number) => void;
   onOpenPortalMap?: (mapId: string) => void;
   onLayoutReady?: (controls: {
     fitView: () => void;
     centerRoot: () => void;
     focusNode: (nodeId: string) => void;
+    getLayout: () => LayoutResult;
   }) => void;
 }
 
@@ -52,6 +66,15 @@ const CONN_COLORS = ['#6366f1', '#2563eb', '#059669', '#d97706', '#e11d48', '#64
 
 export const MindCanvas: React.FC<MindCanvasProps> = ({
   wheelMode,
+  externalDoc,
+  externalCamera,
+  readOnly = false,
+  canVote = true,
+  cleanView = false,
+  disablePanZoom = false,
+  voterKey = 'local',
+  attachmentUrlResolver,
+  onCursorMove,
   onOpenPortalMap,
   onLayoutReady,
 }) => {
@@ -61,7 +84,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const [dropFileNodeId, setDropFileNodeId] = useState<string | null>(null);
 
   const mapId = useEditorStore((s) => s.mapId);
-  const doc = useEditorStore((s) => s.doc);
+  const storeDoc = useEditorStore((s) => s.doc);
+  const permission = useEditorStore((s) => s.permission);
+  const peers = useEditorStore((s) => s.peers);
+  const comments = useEditorStore((s) => s.comments);
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
   const selectedConnectionId = useEditorStore((s) => s.selectedConnectionId);
   const connectingFromId = useEditorStore((s) => s.connectingFromId);
@@ -69,7 +95,13 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const initialEditText = useEditorStore((s) => s.initialEditText);
   const focusMode = useEditorStore((s) => s.focusMode);
   const searchQuery = useEditorStore((s) => s.searchQuery);
-  const camera = useEditorStore((s) => s.camera);
+  const storeCamera = useEditorStore((s) => s.camera);
+
+  const doc = externalDoc ?? storeDoc;
+  const camera = externalCamera ?? storeCamera;
+  const isViewerOnly = readOnly || (permission !== 'owner' && permission !== 'editor');
+  const effectiveCanVote =
+    !readOnly && canVote && (permission === 'owner' || permission === 'editor' || permission === 'commenter');
 
   const selectNode = useEditorStore((s) => s.selectNode);
   const selectConnection = useEditorStore((s) => s.selectConnection);
@@ -80,6 +112,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const startEditing = useEditorStore((s) => s.startEditing);
   const stopEditing = useEditorStore((s) => s.stopEditing);
   const setCamera = useEditorStore((s) => s.setCamera);
+  const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
+  const castVote = useEditorStore((s) => s.castVote);
   const addChild = useEditorStore((s) => s.addChild);
   const addSibling = useEditorStore((s) => s.addSibling);
   const addFloatingTopic = useEditorStore((s) => s.addFloatingTopic);
@@ -191,13 +225,17 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     [selectNode, setCamera]
   );
 
+  const onLayoutReadyRef = useRef(onLayoutReady);
+  onLayoutReadyRef.current = onLayoutReady;
+
   useEffect(() => {
-    onLayoutReady?.({
+    onLayoutReadyRef.current?.({
       fitView: () => fitView(1.15),
       centerRoot,
       focusNode,
+      getLayout: () => layoutRef.current,
     });
-  }, [onLayoutReady, fitView, centerRoot, focusNode]);
+  }, [fitView, centerRoot, focusNode]);
 
   // Initial centering/fitting when map first loads
   useEffect(() => {
@@ -303,6 +341,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
 
   // Global keyboard shortcuts
   useEffect(() => {
+    if (readOnly) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         spacePressedRef.current = true;
@@ -425,6 +464,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         return;
       }
 
+      if (isViewerOnly) return;
+
       if (!mod && !e.altKey && e.key.length === 1) {
         e.preventDefault();
         startEditing(sel, e.key);
@@ -444,6 +485,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
+    readOnly,
+    isViewerOnly,
     editingNodeId,
     addChild,
     addSibling,
@@ -462,6 +505,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   ]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (disablePanZoom) return;
     e.preventDefault();
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -491,6 +535,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disablePanZoom) return;
     if (editingNodeId) {
       commitEdit(true);
     }
@@ -538,6 +583,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
 
     if (e.button !== 0 || !doc) return;
     selectNode(nodeId);
+    if (isViewerOnly) return;
 
     const node = doc.nodes[nodeId];
     const isPrimaryRoot = node.parentId === null && !node.isFloating;
@@ -721,6 +767,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   };
 
   const handleDoubleClickCanvas = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isViewerOnly) return;
     if (e.target !== containerRef.current && (e.target as HTMLElement).dataset.canvasBg !== '1') {
       return;
     }
@@ -815,6 +862,39 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const selectedConnectionData =
     selectedConnectionId && doc.connections ? doc.connections[selectedConnectionId] ?? null : null;
 
+  const peerBySelectedNode = new Map<string, PeerPresence>();
+  if (!cleanView) {
+    peers.forEach((p) => {
+      if (p.selectedNodeId) peerBySelectedNode.set(p.selectedNodeId, p);
+    });
+  }
+
+  const openCommentCountByNode = new Map<string, number>();
+  if (!cleanView && !readOnly) {
+    comments.forEach((c) => {
+      if (!c.resolved) {
+        openCommentCountByNode.set(c.nodeId, (openCommentCountByNode.get(c.nodeId) ?? 0) + 1);
+      }
+    });
+  }
+
+  const voteSession = doc.session?.voteSession;
+  const nodeTotalVotes = new Map<string, number>();
+  const myNodeVotes = new Map<string, number>();
+  let topVoteCount = 0;
+  if (voteSession?.active) {
+    for (const [vk, counts] of Object.entries(voteSession.votes ?? {})) {
+      for (const [nid, cnt] of Object.entries(counts ?? {})) {
+        const nextTotal = (nodeTotalVotes.get(nid) ?? 0) + cnt;
+        nodeTotalVotes.set(nid, nextTotal);
+        if (nextTotal > topVoteCount) topVoteCount = nextTotal;
+        if (vk === voterKey) {
+          myNodeVotes.set(nid, (myNodeVotes.get(nid) ?? 0) + cnt);
+        }
+      }
+    }
+  }
+
   return (
     <div
       ref={containerRef}
@@ -822,6 +902,14 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       style={bgStyle}
       onWheel={handleWheel}
       onPointerDown={handleCanvasPointerDown}
+      onPointerMove={(e) => {
+        if (!onCursorMove || cleanView || readOnly) return;
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const wx = Math.round((e.clientX - rect.left - camera.x) / camera.zoom);
+        const wy = Math.round((e.clientY - rect.top - camera.y) / camera.zoom);
+        onCursorMove(wx, wy);
+      }}
       onDoubleClick={handleDoubleClickCanvas}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
@@ -999,7 +1087,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
               <g
                 key={conn.id}
                 onPointerDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
+              onClick={(e) => {
+                  if (readOnly) return;
                   e.stopPropagation();
                   selectConnection(conn.id);
                 }}
@@ -1141,6 +1230,12 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
 
           const imageAttachments = (node.attachments ?? []).filter((a) => a.isImage);
           const docAttachments = (node.attachments ?? []).filter((a) => !a.isImage);
+          const remotePeerSel = peerBySelectedNode.get(node.id);
+          const openComments = openCommentCountByNode.get(node.id) ?? 0;
+          const totalVotesForNode = nodeTotalVotes.get(node.id) ?? 0;
+          const myVotesForNode = myNodeVotes.get(node.id) ?? 0;
+          const showPublicVotes = Boolean(voteSession?.active && (voteSession.revealed || !cleanView));
+          const isTopVoted = Boolean(voteSession?.revealed && topVoteCount > 0 && totalVotesForNode === topVoteCount);
 
           return (
             <div
@@ -1149,11 +1244,12 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
               data-node-id={node.id}
               onPointerDown={(e) => handleNodePointerDown(e, node.id, ln)}
               onDoubleClick={(e) => {
+                if (isViewerOnly) return;
                 e.stopPropagation();
                 startEditing(node.id, null);
               }}
               onDragOver={(e) => {
-                if (e.dataTransfer.types.includes('Files')) {
+                if (!isViewerOnly && e.dataTransfer.types.includes('Files')) {
                   e.preventDefault();
                   setDropFileNodeId(node.id);
                 }
@@ -1162,7 +1258,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                 if (dropFileNodeId === node.id) setDropFileNodeId(null);
               }}
               onDrop={(e) => {
-                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                if (!isViewerOnly && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                   e.preventDefault();
                   e.stopPropagation();
                   setDropFileNodeId(null);
@@ -1182,6 +1278,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                 opacity: dimmed ? 0.16 : isDraggingSelf ? 0.85 : 1,
                 zIndex: isEditing ? 40 : isSelected ? 20 : 10,
                 ...borderStyleCss,
+                boxShadow:
+                  !isSelected && remotePeerSel
+                    ? `0 0 0 2.5px ${remotePeerSel.avatarColor}`
+                    : borderStyleCss.boxShadow,
               }}
               className={`pointer-events-auto absolute max-w-[360px] min-w-[52px] px-2.5 py-1 transition-colors cursor-pointer ${
                 isBorderless && !isSelected
@@ -1189,37 +1289,56 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                     ? 'hover:bg-white/[0.06]'
                     : 'hover:bg-slate-900/[0.04]'
                   : ''
-              } ${isMatched ? 'ring-4 ring-amber-400/75' : ''}`}
+              } ${isMatched ? 'ring-4 ring-amber-400/75' : ''} ${
+                isTopVoted ? 'ring-2 ring-amber-400 shadow-lg shadow-amber-500/15' : ''
+              }`}
             >
+              {/* Remote Collaborator Selection Tag */}
+              {remotePeerSel && (
+                <span
+                  style={{ backgroundColor: remotePeerSel.avatarColor }}
+                  className="absolute -top-5 left-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold text-white whitespace-nowrap shadow-xs pointer-events-none"
+                >
+                  {remotePeerSel.userName}
+                </span>
+              )}
+
               {/* Image Attachments Preview */}
               {imageAttachments.length > 0 && (
                 <div className="mb-1.5 flex flex-wrap gap-1 justify-center">
                   {imageAttachments.map((att) => {
-                    const url = mapId ? api.attachmentUrl(mapId, att.id) : '';
+                    const url = attachmentUrlResolver
+                      ? attachmentUrlResolver(att.id)
+                      : mapId
+                      ? api.attachmentUrl(mapId, att.id)
+                      : '';
                     return (
                       <div key={att.id} className="relative group/att">
                         <img
                           src={url}
                           alt={att.name}
                           onClick={(e) => {
+                            if (readOnly) return;
                             e.stopPropagation();
                             setLightboxUrl(url);
                           }}
                           className="max-h-24 max-w-[180px] rounded-lg object-cover border border-slate-200/80 dark:border-slate-700/80 shadow-xs"
                         />
-                        <button
-                          type="button"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (mapId) void api.deleteAttachment(mapId, att.id);
-                            removeAttachment(node.id, att.id);
-                          }}
-                          className="opacity-0 group-hover/att:opacity-100 absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-900/70 text-white flex items-center justify-center text-[10px] cursor-pointer"
-                          title="添付を削除"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
+                        {!isViewerOnly && (
+                          <button
+                            type="button"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (mapId) void api.deleteAttachment(mapId, att.id);
+                              removeAttachment(node.id, att.id);
+                            }}
+                            className="opacity-0 group-hover/att:opacity-100 absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-900/70 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                            title="添付を削除"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -1327,8 +1446,68 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                     </span>
                   )}
 
+                  {/* Comment Count Badge */}
+                  {openComments > 0 && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectNode(node.id);
+                        setCommentDrawerOpen(true);
+                      }}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-300 hover:bg-blue-500/25 text-[10px] font-bold shrink-0 cursor-pointer"
+                      title="コメントを開く"
+                    >
+                      <MessageSquare className="w-2.5 h-2.5" />
+                      {openComments}
+                    </button>
+                  )}
+
+                  {/* Live Vote Controls & Tallies */}
+                  {voteSession?.active && (showPublicVotes || effectiveCanVote) && (
+                    <span
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        isTopVoted
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-violet-500/15 text-violet-600 dark:text-violet-300'
+                      }`}
+                    >
+                      {isTopVoted ? <Award className="w-2.5 h-2.5" /> : <ThumbsUp className="w-2.5 h-2.5" />}
+                      {voteSession.revealed ? (
+                        <span>{totalVotesForNode}</span>
+                      ) : myVotesForNode > 0 ? (
+                        <span>{myVotesForNode}</span>
+                      ) : null}
+                      {effectiveCanVote && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => castVote(node.id, voterKey, 1)}
+                            className="px-1 rounded hover:bg-violet-500/25 cursor-pointer"
+                            title="+1 投票"
+                          >
+                            +
+                          </button>
+                          {myVotesForNode > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => castVote(node.id, voterKey, -1)}
+                              className="px-1 rounded hover:bg-violet-500/25 cursor-pointer"
+                              title="投票取消"
+                            >
+                              -
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  )}
+
                   {/* Note Indicator */}
-                  {node.noteMarkdown && (
+                  {node.noteMarkdown && !cleanView && (
                     <FileText
                       className="w-3.5 h-3.5 shrink-0 opacity-60"
                       aria-label="ノートあり"
@@ -1367,7 +1546,13 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                     >
                       <Paperclip className="w-2.5 h-2.5 shrink-0" />
                       <a
-                        href={mapId ? api.attachmentUrl(mapId, att.id) : '#'}
+                        href={
+                          attachmentUrlResolver
+                            ? attachmentUrlResolver(att.id)
+                            : mapId
+                            ? api.attachmentUrl(mapId, att.id)
+                            : '#'
+                        }
                         target="_blank"
                         rel="noreferrer"
                         onClick={(e) => e.stopPropagation()}
@@ -1375,17 +1560,19 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                       >
                         {att.name}
                       </a>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (mapId) void api.deleteAttachment(mapId, att.id);
-                          removeAttachment(node.id, att.id);
-                        }}
-                        className="text-slate-400 hover:text-rose-500 cursor-pointer"
-                      >
-                        <X className="w-2.5 h-2.5" />
-                      </button>
+                      {!isViewerOnly && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (mapId) void api.deleteAttachment(mapId, att.id);
+                            removeAttachment(node.id, att.id);
+                          }}
+                          className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1410,8 +1597,44 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
           );
         })}
 
+        {/* Live Remote Cursors Overlay */}
+        {!cleanView &&
+          !readOnly &&
+          peers.map((peer) => {
+            if (peer.cursorX === null || peer.cursorY === null) return null;
+            return (
+              <div
+                key={`cursor-${peer.clientId}`}
+                style={{
+                  left: `${peer.cursorX}px`,
+                  top: `${peer.cursorY}px`,
+                  transform: `scale(${1 / camera.zoom})`,
+                  transformOrigin: '0 0',
+                }}
+                className="pointer-events-none absolute z-50 transition-all duration-75"
+              >
+                <svg viewBox="0 0 18 18" className="w-4 h-4 drop-shadow">
+                  <path
+                    d="M2 2 L15 7 L9 10 L7 16 Z"
+                    fill={peer.avatarColor}
+                    stroke="#ffffff"
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span
+                  style={{ backgroundColor: peer.avatarColor }}
+                  className="ml-3 -mt-1 inline-block px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white whitespace-nowrap shadow"
+                >
+                  {peer.userName}
+                </span>
+              </div>
+            );
+          })}
+
         {/* Direct Circular Blue '+' Quick-Add Buttons on Selected Node */}
-        {selectedLayoutNode &&
+        {!isViewerOnly &&
+          selectedLayoutNode &&
           selectedMindNode &&
           !editingNodeId &&
           !dragNode?.active &&
@@ -1482,7 +1705,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       </div>
 
       {/* Connection Inline Editor Popover */}
-      {selectedConnectionLayout && selectedConnectionData && (
+      {!isViewerOnly && selectedConnectionLayout && selectedConnectionData && (
         <div
           style={{
             left: `${Math.max(
@@ -1546,13 +1769,18 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       )}
 
       {/* Floating Context Toolbar */}
-      {selectedLayoutNode && !editingNodeId && !dragNode?.active && !isPanning && !connectingFromId && (
-        <FloatingToolbar
-          layoutNode={selectedLayoutNode}
-          viewportRect={viewportRect}
-          camera={camera}
-        />
-      )}
+      {!isViewerOnly &&
+        selectedLayoutNode &&
+        !editingNodeId &&
+        !dragNode?.active &&
+        !isPanning &&
+        !connectingFromId && (
+          <FloatingToolbar
+            layoutNode={selectedLayoutNode}
+            viewportRect={viewportRect}
+            camera={camera}
+          />
+        )}
     </div>
   );
 };

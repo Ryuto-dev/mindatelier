@@ -21,8 +21,10 @@ import {
   ChevronRight,
   X,
   Upload,
+  Share2,
+  Monitor,
 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, appBasePath } from '../api/client';
 import { importFileToDocument } from '../engine/importers';
 import type {
   FolderItem,
@@ -54,7 +56,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenMap,
   onLogout,
 }) => {
-  const [view, setView] = useState<'all' | 'recent' | 'favorites' | 'trash'>('all');
+  const [view, setView] = useState<'all' | 'recent' | 'favorites' | 'shared' | 'trash'>('all');
   const [selectedFolderId, setSelectedFolderId] = useState<string>('');
   const [selectedTagId, setSelectedTagId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -288,6 +290,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
     if (view === 'recent') return '最近使ったプロジェクト';
     if (view === 'favorites') return 'お気に入り';
+    if (view === 'shared') return '共有中のプロジェクト';
     if (view === 'trash') return 'ゴミ箱';
     return 'すべてのプロジェクト';
   }, [searchQuery, selectedFolderId, selectedTagId, view, folderById, tagById]);
@@ -326,6 +329,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 { id: 'all', label: 'すべて', icon: Layers },
                 { id: 'recent', label: '最近使った', icon: Clock },
                 { id: 'favorites', label: 'お気に入り', icon: Star },
+                { id: 'shared', label: '共有中', icon: Share2 },
                 { id: 'trash', label: 'ゴミ箱', icon: Trash2 },
               ] as const
             ).map((item) => {
@@ -351,6 +355,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </button>
               );
             })}
+          </div>
+
+          <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+            <a
+              href={`${appBasePath()}/monitor`}
+              target="_blank"
+              rel="noreferrer"
+              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-indigo-600 dark:text-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/70 transition"
+            >
+              <Monitor className="w-4 h-4" />
+              Monitor 待機画面を開く
+            </a>
           </div>
 
           {/* Folders */}
@@ -695,9 +711,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                   <div className="p-3.5 flex-1 flex flex-col justify-between">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100 line-clamp-1">
-                        {m.title}
-                      </h3>
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <h3 className="font-semibold text-sm text-slate-900 dark:text-slate-100 line-clamp-1">
+                          {m.title}
+                        </h3>
+                        {m.hasActiveShares && (
+                          <span
+                            title="共有リンク有効中"
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 text-[10px] font-semibold shrink-0"
+                          >
+                            <Share2 className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1 shrink-0">
                         {view !== 'trash' && (
                           <button

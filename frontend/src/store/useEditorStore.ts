@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { api } from '../api/client';
 import { generateThumbnailSvg, sortNodes } from '../engine/layout';
 import { cacheMap, markMapClean } from '../engine/offlineCache';
+import { MindYjsSession } from '../engine/yjsBridge';
 import type {
   CanvasGridType,
   LayoutType,
@@ -9,10 +10,15 @@ import type {
   MindConnection,
   MindMapDocument,
   MindNode,
+  MonitorSessionInfo,
   NodeAttachment,
+  NodeComment,
   NodePortalLink,
   NodeStyle,
+  PeerPresence,
+  SharePermission,
   ViewMode,
+  VoteSession,
 } from '../types/mindmap';
 
 function cloneDoc(doc: MindMapDocument): MindMapDocument {
@@ -79,9 +85,32 @@ export interface CameraState {
   zoom: number;
 }
 
+let yjsSession: MindYjsSession | null = null;
+let localUpdateCallback: ((updateB64: string) => void) | null = null;
+
+export function registerYjsUpdateListener(cb: ((updateB64: string) => void) | null): void {
+  localUpdateCallback = cb;
+}
+
+export function getActiveYjsSession(): MindYjsSession | null {
+  return yjsSession;
+}
+
 interface EditorState {
   mapId: string | null;
   doc: MindMapDocument | null;
+  permission: SharePermission;
+  shareToken: string | null;
+  clientId: string;
+  peers: PeerPresence[];
+  comments: NodeComment[];
+  commentDrawerOpen: boolean;
+  shareModalOpen: boolean;
+  activeMonitors: MonitorSessionInfo[];
+  webrtcActive: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+
   selectedNodeId: string | null;
   selectedConnectionId: string | null;
   connectingFromId: string | null;
@@ -102,8 +131,24 @@ interface EditorState {
   undoStack: MindMapDocument[];
   redoStack: MindMapDocument[];
 
-  loadDocument: (mapId: string, doc: MindMapDocument) => void;
+  loadDocument: (
+    mapId: string,
+    doc: MindMapDocument,
+    opts?: { yjsState?: string | null; permission?: SharePermission; shareToken?: string | null }
+  ) => void;
   resetStore: () => void;
+  applyRemoteUpdates: (updatesB64: string[]) => void;
+  mergeServerVoteSession: (voteSession: VoteSession | null | undefined) => void;
+  setPeers: (peers: PeerPresence[]) => void;
+  setComments: (comments: NodeComment[]) => void;
+  addCommentItem: (comment: NodeComment) => void;
+  updateCommentItem: (comment: NodeComment) => void;
+  removeCommentItem: (commentId: string) => void;
+  setCommentDrawerOpen: (open: boolean) => void;
+  setShareModalOpen: (open: boolean) => void;
+  setActiveMonitors: (monitors: MonitorSessionInfo[]) => void;
+  setWebrtcActive: (active: boolean) => void;
+
   selectNode: (nodeId: string | null) => void;
   selectConnection: (connId: string | null) => void;
   startEditing: (nodeId: string, initialText?: string | null) => void;
@@ -159,6 +204,16 @@ interface EditorState {
   setTheme: (themeId: string) => void;
   setCanvasGrid: (grid: CanvasGridType) => void;
 
+  // Workshop controls (synced across peers & monitor)
+  startTimer: (durationSec: number, label?: string) => void;
+  pauseTimer: () => void;
+  resumeTimer: () => void;
+  resetTimer: () => void;
+  startVoteSession: (maxVotesPerUser: number, anonymous: boolean) => void;
+  castVote: (nodeId: string, voterKey: string, delta: 1 | -1) => void;
+  toggleRevealVotes: () => void;
+  endVoteSession: () => void;
+
   undo: () => void;
   redo: () => void;
   flushSave: () => Promise<void>;
@@ -166,23 +221,45 @@ interface EditorState {
 
 let saveTimer: number | null = null;
 
+function canEditPermission(p: SharePermission): boolean {
+  return p === 'owner' || p === 'editor';
+}
+
 function scheduleSave(get: () => EditorState, set: (partial: Partial<EditorState>) => void) {
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer);
   }
-  const { mapId, doc } = get();
-  if (mapId && doc) {
+  const { mapId, doc, permission, shareToken } = get();
+  if (!canEditPermission(permission)) return;
+  if (mapId && doc && !shareToken) {
     void cacheMap(mapId, doc.meta.title, doc, true);
+  }
+  if (shareToken) {
+    // Shared editors persist via CollabSyncEngine fullDocument sync
+    set({ saveStatus: 'saved' });
+    return;
   }
   saveTimer = window.setTimeout(() => {
     void get().flushSave();
-  }, 700);
+  }, 900);
   set({ saveStatus: 'dirty' });
 }
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   mapId: null,
   doc: null,
+  permission: 'owner',
+  shareToken: null,
+  clientId: uid('c'),
+  peers: [],
+  comments: [],
+  commentDrawerOpen: false,
+  shareModalOpen: false,
+  activeMonitors: [],
+  webrtcActive: false,
+  canUndo: false,
+  canRedo: false,
+
   selectedNodeId: null,
   selectedConnectionId: null,
   connectingFromId: null,
@@ -203,19 +280,63 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   undoStack: [],
   redoStack: [],
 
-  loadDocument: (mapId, doc) => {
+  loadDocument: (mapId, doc, opts) => {
     if (saveTimer !== null) {
       window.clearTimeout(saveTimer);
       saveTimer = null;
     }
-    const rootId = doc.nodes['node-root'] ? 'node-root' : Object.keys(doc.nodes)[0] ?? null;
-    const normalized = cloneDoc(doc);
+    if (yjsSession) {
+      yjsSession.destroy();
+      yjsSession = null;
+    }
+
+    const permission = opts?.permission ?? 'owner';
+    const shareToken = opts?.shareToken ?? null;
+    const normalizedInput = cloneDoc(doc);
+    if (!normalizedInput.connections) normalizedInput.connections = {};
+    if (!normalizedInput.boundaries) normalizedInput.boundaries = {};
+
+    yjsSession = new MindYjsSession({
+      onLocalUpdate: (b64) => {
+        localUpdateCallback?.(b64);
+      },
+      onRemoteDocChange: (nextDoc) => {
+        set({
+          doc: nextDoc,
+          canUndo: yjsSession?.canUndo() ?? false,
+          canRedo: yjsSession?.canRedo() ?? false,
+        });
+      },
+      onStackChange: (canUndo, canRedo) => {
+        set({ canUndo, canRedo });
+      },
+    });
+
+    const normalized = yjsSession.initFromState(normalizedInput, opts?.yjsState);
     if (!normalized.connections) normalized.connections = {};
     if (!normalized.boundaries) normalized.boundaries = {};
-    void cacheMap(mapId, normalized.meta.title, normalized, false);
+
+    const rootId = normalized.nodes['node-root']
+      ? 'node-root'
+      : Object.keys(normalized.nodes)[0] ?? null;
+
+    if (!shareToken && canEditPermission(permission)) {
+      void cacheMap(mapId, normalized.meta.title, normalized, false);
+    }
+
     set({
       mapId,
       doc: normalized,
+      permission,
+      shareToken,
+      peers: [],
+      comments: [],
+      commentDrawerOpen: false,
+      shareModalOpen: false,
+      activeMonitors: [],
+      webrtcActive: false,
+      canUndo: false,
+      canRedo: false,
       selectedNodeId: rootId,
       selectedConnectionId: null,
       connectingFromId: null,
@@ -238,9 +359,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       window.clearTimeout(saveTimer);
       saveTimer = null;
     }
+    if (yjsSession) {
+      yjsSession.destroy();
+      yjsSession = null;
+    }
     set({
       mapId: null,
       doc: null,
+      permission: 'owner',
+      shareToken: null,
+      peers: [],
+      comments: [],
+      commentDrawerOpen: false,
+      shareModalOpen: false,
+      activeMonitors: [],
+      webrtcActive: false,
+      canUndo: false,
+      canRedo: false,
       selectedNodeId: null,
       selectedConnectionId: null,
       connectingFromId: null,
@@ -252,16 +387,67 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
+  applyRemoteUpdates: (updatesB64) => {
+    if (!yjsSession || updatesB64.length === 0) return;
+    let changed = false;
+    for (const u of updatesB64) {
+      if (yjsSession.applyRemoteUpdateB64(u)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      const nextDoc = yjsSession.toDocument();
+      set({
+        doc: nextDoc,
+        canUndo: yjsSession.canUndo(),
+        canRedo: yjsSession.canRedo(),
+      });
+    }
+  },
+
+  mergeServerVoteSession: (voteSession) => {
+    if (!voteSession) return;
+    const { doc } = get();
+    if (!doc) return;
+    const curStr = JSON.stringify(doc.session?.voteSession ?? null);
+    const nextStr = JSON.stringify(voteSession);
+    if (curStr === nextStr) return;
+
+    const nextDoc = cloneDoc(doc);
+    if (!nextDoc.session) nextDoc.session = {};
+    nextDoc.session.voteSession = voteSession;
+    yjsSession?.applyLocalDoc(nextDoc, false);
+    set({ doc: nextDoc });
+  },
+
+  setPeers: (peers) => set({ peers }),
+  setComments: (comments) => set({ comments }),
+  addCommentItem: (comment) => set((s) => ({ comments: [...s.comments, comment] })),
+  updateCommentItem: (comment) =>
+    set((s) => ({
+      comments: s.comments.map((c) => (c.id === comment.id ? comment : c)),
+    })),
+  removeCommentItem: (commentId) =>
+    set((s) => ({
+      comments: s.comments.filter((c) => c.id !== commentId),
+    })),
+  setCommentDrawerOpen: (commentDrawerOpen) => set({ commentDrawerOpen }),
+  setShareModalOpen: (shareModalOpen) => set({ shareModalOpen }),
+  setActiveMonitors: (activeMonitors) => set({ activeMonitors }),
+  setWebrtcActive: (webrtcActive) => set({ webrtcActive }),
+
   selectNode: (nodeId) => set({ selectedNodeId: nodeId, selectedConnectionId: null }),
   selectConnection: (connId) => set({ selectedConnectionId: connId, selectedNodeId: null }),
 
-  startEditing: (nodeId, initialText = null) =>
+  startEditing: (nodeId, initialText = null) => {
+    if (!canEditPermission(get().permission)) return;
     set({
       selectedNodeId: nodeId,
       selectedConnectionId: null,
       editingNodeId: nodeId,
       initialEditText: initialText,
-    }),
+    });
+  },
 
   stopEditing: () => set({ editingNodeId: null, initialEditText: null }),
 
@@ -284,14 +470,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })),
 
   mutateDoc: (mutator, recordHistory = true) => {
-    const { doc, undoStack } = get();
-    if (!doc) return;
+    const { doc, permission, undoStack } = get();
+    if (!doc || !canEditPermission(permission)) return;
     const prevSnapshot = cloneDoc(doc);
     const nextDoc = cloneDoc(doc);
     mutator(nextDoc);
 
+    if (yjsSession) {
+      yjsSession.applyLocalDoc(nextDoc, recordHistory);
+    }
+
     set({
       doc: nextDoc,
+      canUndo: yjsSession ? yjsSession.canUndo() : undoStack.length > 0,
+      canRedo: yjsSession ? yjsSession.canRedo() : false,
       undoStack: recordHistory ? [...undoStack.slice(-99), prevSnapshot] : undoStack,
       redoStack: recordHistory ? [] : get().redoStack,
     });
@@ -299,8 +491,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   addChild: (parentId, enterEdit = true) => {
-    const { doc } = get();
-    if (!doc || !doc.nodes[parentId]) return null;
+    const { doc, permission } = get();
+    if (!doc || !doc.nodes[parentId] || !canEditPermission(permission)) return null;
 
     const newId = uid('n');
     get().mutateDoc((draft) => {
@@ -337,8 +529,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   addSibling: (nodeId, enterEdit = true) => {
-    const { doc } = get();
-    if (!doc || !doc.nodes[nodeId]) return null;
+    const { doc, permission } = get();
+    if (!doc || !doc.nodes[nodeId] || !canEditPermission(permission)) return null;
     const target = doc.nodes[nodeId];
 
     if (target.parentId === null) {
@@ -378,6 +570,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   addFloatingTopic: (x, y, enterEdit = true) => {
+    if (!canEditPermission(get().permission)) return '';
     const newId = uid('n');
     get().mutateDoc((draft) => {
       draft.nodes[newId] = {
@@ -515,7 +708,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
-  startConnecting: (fromId) => set({ connectingFromId: fromId }),
+  startConnecting: (fromId) => {
+    if (!canEditPermission(get().permission)) return;
+    set({ connectingFromId: fromId });
+  },
 
   completeConnection: (toId) => {
     const { connectingFromId, doc } = get();
@@ -595,8 +791,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   deleteNode: (nodeId) => {
-    const { doc } = get();
-    if (!doc || !doc.nodes[nodeId]) return;
+    const { doc, permission } = get();
+    if (!doc || !doc.nodes[nodeId] || !canEditPermission(permission)) return;
     const node = doc.nodes[nodeId];
     if (node.parentId === null && !node.isFloating) return;
 
@@ -782,7 +978,142 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
+  // Workshop controls (recordHistory = false so Ctrl+Z never drops live session/votes)
+  startTimer: (durationSec, label) => {
+    const now = Date.now();
+    get().mutateDoc((draft) => {
+      if (!draft.session) draft.session = {};
+      draft.session.timer = {
+        id: uid('tm'),
+        running: true,
+        durationSec,
+        remainingSec: durationSec,
+        endsAt: now + durationSec * 1000,
+        label: label || 'ブレインストーミング',
+        updatedAt: now,
+      };
+    }, false);
+  },
+
+  pauseTimer: () => {
+    const now = Date.now();
+    get().mutateDoc((draft) => {
+      const t = draft.session?.timer;
+      if (!t || !t.running) return;
+      const rem = t.endsAt ? Math.max(0, Math.ceil((t.endsAt - now) / 1000)) : t.remainingSec;
+      t.running = false;
+      t.remainingSec = rem;
+      t.endsAt = null;
+      t.updatedAt = now;
+    }, false);
+  },
+
+  resumeTimer: () => {
+    const now = Date.now();
+    get().mutateDoc((draft) => {
+      const t = draft.session?.timer;
+      if (!t || t.running || t.remainingSec <= 0) return;
+      t.running = true;
+      t.endsAt = now + t.remainingSec * 1000;
+      t.updatedAt = now;
+    }, false);
+  },
+
+  resetTimer: () => {
+    get().mutateDoc((draft) => {
+      if (draft.session) {
+        delete draft.session.timer;
+      }
+    }, false);
+  },
+
+  startVoteSession: (maxVotesPerUser, anonymous) => {
+    const now = Date.now();
+    get().mutateDoc((draft) => {
+      if (!draft.session) draft.session = {};
+      draft.session.voteSession = {
+        id: uid('vote'),
+        active: true,
+        revealed: false,
+        maxVotesPerUser: Math.max(1, maxVotesPerUser),
+        anonymous,
+        votes: {},
+        updatedAt: now,
+      };
+    }, false);
+  },
+
+  castVote: (nodeId, voterKey, delta) => {
+    const { shareToken, permission, doc } = get();
+    if (!doc?.session?.voteSession?.active) return;
+
+    if (permission === 'commenter' && shareToken) {
+      void api
+        .votePublicMap(shareToken, { nodeId, voterKey, delta })
+        .then((res) => {
+          get().mergeServerVoteSession(res.voteSession);
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (!canEditPermission(permission)) return;
+    get().mutateDoc((draft) => {
+      const vs = draft.session?.voteSession;
+      if (!vs || !vs.active) return;
+      const userVotes = { ...(vs.votes[voterKey] ?? {}) };
+      const total = Object.values(userVotes).reduce((acc, v) => acc + v, 0);
+      const cur = userVotes[nodeId] ?? 0;
+
+      if (delta > 0) {
+        if (total >= vs.maxVotesPerUser) return;
+        userVotes[nodeId] = cur + 1;
+      } else {
+        if (cur <= 0) return;
+        if (cur === 1) delete userVotes[nodeId];
+        else userVotes[nodeId] = cur - 1;
+      }
+      if (Object.keys(userVotes).length === 0) {
+        delete vs.votes[voterKey];
+      } else {
+        vs.votes[voterKey] = userVotes;
+      }
+      vs.updatedAt = Date.now();
+    }, false);
+  },
+
+  toggleRevealVotes: () => {
+    get().mutateDoc((draft) => {
+      if (draft.session?.voteSession) {
+        draft.session.voteSession.revealed = !draft.session.voteSession.revealed;
+        draft.session.voteSession.updatedAt = Date.now();
+      }
+    }, false);
+  },
+
+  endVoteSession: () => {
+    get().mutateDoc((draft) => {
+      if (draft.session) {
+        delete draft.session.voteSession;
+      }
+    }, false);
+  },
+
   undo: () => {
+    if (!canEditPermission(get().permission)) return;
+    if (yjsSession && yjsSession.canUndo()) {
+      const nextDoc = yjsSession.undo();
+      if (nextDoc) {
+        set({
+          doc: nextDoc,
+          canUndo: yjsSession.canUndo(),
+          canRedo: yjsSession.canRedo(),
+          editingNodeId: null,
+        });
+        scheduleSave(get, set);
+      }
+      return;
+    }
     const { doc, undoStack, redoStack } = get();
     if (!doc || undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
@@ -796,6 +1127,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
+    if (!canEditPermission(get().permission)) return;
+    if (yjsSession && yjsSession.canRedo()) {
+      const nextDoc = yjsSession.redo();
+      if (nextDoc) {
+        set({
+          doc: nextDoc,
+          canUndo: yjsSession.canUndo(),
+          canRedo: yjsSession.canRedo(),
+          editingNodeId: null,
+        });
+        scheduleSave(get, set);
+      }
+      return;
+    }
     const { doc, undoStack, redoStack } = get();
     if (!doc || redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
@@ -809,11 +1154,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   flushSave: async () => {
-    const { mapId, doc } = get();
-    if (!mapId || !doc) return;
+    const { mapId, doc, permission, shareToken } = get();
+    if (!mapId || !doc || !canEditPermission(permission)) return;
     if (saveTimer !== null) {
       window.clearTimeout(saveTimer);
       saveTimer = null;
+    }
+    if (shareToken) {
+      set({ saveStatus: 'saved' });
+      return;
     }
     const thumbnailSvg = generateThumbnailSvg(doc);
     await cacheMap(mapId, doc.meta.title, doc, true, thumbnailSvg);

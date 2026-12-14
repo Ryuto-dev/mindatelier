@@ -30,6 +30,34 @@ if (is_file($configPath)) {
         $siteTitle = (string) $cfg['site_name'];
     }
 }
+$uriPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+$isEmbedRoute = preg_match('#/embed/#', $uriPath) === 1;
+if ($isEmbedRoute) {
+    $frameAncestors = '*';
+    try {
+        require_once __DIR__ . '/api/src/Autoload.php';
+        if (\MindAtelier\Config::isInstalled()) {
+            $pdo = \MindAtelier\Database::pdo();
+            $st = $pdo->prepare("SELECT value_json FROM settings WHERE key = 'embed_frame_ancestors'");
+            $st->execute();
+            $val = $st->fetchColumn();
+            if (is_string($val) && $val !== '') {
+                $decodedVal = json_decode($val, true);
+                if (is_string($decodedVal) && trim($decodedVal) !== '') {
+                    $frameAncestors = trim($decodedVal);
+                }
+            }
+        }
+    } catch (\Throwable) {
+        // Ignore and use default
+    }
+    header('Content-Security-Policy: frame-ancestors ' . $frameAncestors . ';');
+    header_remove('X-Frame-Options');
+} else {
+    header('X-Frame-Options: SAMEORIGIN');
+    header("Content-Security-Policy: frame-ancestors 'self';");
+}
+
 $escapedTitle = htmlspecialchars($siteTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $baseJson = json_encode($basePath, JSON_UNESCAPED_SLASHES);
 ?>

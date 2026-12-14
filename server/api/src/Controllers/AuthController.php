@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace MindAtelier\Controllers;
 
+use MindAtelier\AccessControl;
 use MindAtelier\Auth;
 use MindAtelier\Config;
 use MindAtelier\Database;
@@ -52,6 +53,9 @@ final class AuthController
         }
 
         $pdo = Database::pdo();
+        $bucket = 'login:' . hash('sha256', $email . '|' . AccessControl::clientIp());
+        AccessControl::checkRateLimit($pdo, $bucket, 15, 300);
+
         $stmt = $pdo->prepare('SELECT * FROM users WHERE email = ?');
         $stmt->execute([$email]);
         $row = $stmt->fetch();
@@ -60,6 +64,7 @@ final class AuthController
             Http::error('メールアドレスまたはパスワードが正しくありません。', 401);
         }
 
+        AccessControl::clearRateLimit($pdo, $bucket);
         Auth::loginUser((string) $row['id']);
         $user = Auth::currentUser($pdo);
         $cfg = Config::load();

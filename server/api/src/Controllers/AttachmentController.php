@@ -138,6 +138,19 @@ final class AttachmentController
             Http::error('ファイル実体が見つかりません。', 404);
         }
 
+        self::serveAttachmentRow($row);
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    public static function serveAttachmentRow(array $row): never
+    {
+        $filePath = Config::uploadsDir() . '/' . basename((string) $row['stored_name']);
+        if (!is_file($filePath)) {
+            Http::error('ファイル実体が見つかりません。', 404);
+        }
+
         $isImage = ((int) $row['is_image']) === 1;
         $origName = str_replace(['"', "\r", "\n"], '', (string) $row['orig_name']);
         $disposition = $isImage ? 'inline' : 'attachment';

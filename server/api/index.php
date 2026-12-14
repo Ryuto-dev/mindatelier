@@ -7,9 +7,13 @@ use MindAtelier\Auth;
 use MindAtelier\Config;
 use MindAtelier\Controllers\AttachmentController;
 use MindAtelier\Controllers\AuthController;
+use MindAtelier\Controllers\CommentController;
 use MindAtelier\Controllers\FolderController;
 use MindAtelier\Controllers\MapController;
+use MindAtelier\Controllers\MonitorController;
 use MindAtelier\Controllers\SetupController;
+use MindAtelier\Controllers\ShareController;
+use MindAtelier\Controllers\SyncController;
 use MindAtelier\Controllers\TagController;
 use MindAtelier\Controllers\TemplateController;
 use MindAtelier\Database;
@@ -38,7 +42,54 @@ try {
     Database::migrate($pdo);
     Auth::startSession();
 
-    // Public auth endpoints (CSRF verified on mutating requests once session exists)
+    // Public Monitor endpoints (login-free TV / projector / screen mode)
+    if ($method === 'POST' && $path === '/monitor/register') {
+        MonitorController::register($pdo);
+    }
+    if ($method === 'GET' && preg_match('#^/monitor/([a-zA-Z0-9-]+)/stream$#', $path, $m) === 1) {
+        MonitorController::stream($pdo, $m[1]);
+    }
+    if ($method === 'GET' && preg_match('#^/monitor/([a-zA-Z0-9-]+)/attachments/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        MonitorController::downloadAttachment($pdo, $m[1], $m[2]);
+    }
+
+    // Public Share / Observer / Embed endpoints (token + optional share password protected)
+    if ($method === 'GET' && preg_match('#^/public/([a-fA-F0-9]+)$#', $path, $m) === 1) {
+        ShareController::getPublicMap($pdo, $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/public/([a-fA-F0-9]+)/unlock$#', $path, $m) === 1) {
+        ShareController::unlockPublicMap($pdo, $m[1]);
+    }
+    if ($method === 'GET' && preg_match('#^/public/([a-fA-F0-9]+)/attachments/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        ShareController::downloadPublicAttachment($pdo, $m[1], $m[2]);
+    }
+    if ($method === 'POST' && preg_match('#^/public/([a-fA-F0-9]+)/sync$#', $path, $m) === 1) {
+        SyncController::syncPublic($pdo, $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/public/([a-fA-F0-9]+)/signal$#', $path, $m) === 1) {
+        SyncController::signalPublic($pdo, $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/public/([a-fA-F0-9]+)/vote$#', $path, $m) === 1) {
+        ShareController::votePublicMap($pdo, $m[1]);
+    }
+    if (preg_match('#^/public/([a-fA-F0-9]+)/comments$#', $path, $m) === 1) {
+        if ($method === 'GET') {
+            CommentController::indexPublic($pdo, $m[1]);
+        }
+        if ($method === 'POST') {
+            CommentController::createPublic($pdo, $m[1]);
+        }
+    }
+    if (preg_match('#^/public/([a-fA-F0-9]+)/comments/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        if ($method === 'PATCH') {
+            CommentController::updatePublic($pdo, $m[1], $m[2]);
+        }
+        if ($method === 'DELETE') {
+            CommentController::deletePublic($pdo, $m[1], $m[2]);
+        }
+    }
+
+    // Public auth endpoints
     if ($method === 'POST' && $path === '/auth/login') {
         AuthController::login();
     }
@@ -116,6 +167,64 @@ try {
     }
     if ($method === 'GET' && preg_match('#^/maps/([a-zA-Z0-9-]+)/backlinks$#', $path, $m) === 1) {
         MapController::backlinks($pdo, $user, $m[1]);
+    }
+
+    // Real-time Yjs Sync & WebRTC Signaling (authenticated)
+    if ($method === 'POST' && preg_match('#^/maps/([a-zA-Z0-9-]+)/sync$#', $path, $m) === 1) {
+        SyncController::syncOwned($pdo, $user, $m[1]);
+    }
+    if ($method === 'POST' && preg_match('#^/maps/([a-zA-Z0-9-]+)/signal$#', $path, $m) === 1) {
+        SyncController::signalOwned($pdo, $user, $m[1]);
+    }
+
+    // Shares CRUD
+    if (preg_match('#^/maps/([a-zA-Z0-9-]+)/shares$#', $path, $m) === 1) {
+        if ($method === 'GET') {
+            ShareController::index($pdo, $user, $m[1]);
+        }
+        if ($method === 'POST') {
+            ShareController::create($pdo, $user, $m[1]);
+        }
+    }
+    if (preg_match('#^/maps/([a-zA-Z0-9-]+)/shares/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        if ($method === 'PATCH') {
+            ShareController::update($pdo, $user, $m[1], $m[2]);
+        }
+        if ($method === 'DELETE') {
+            ShareController::delete($pdo, $user, $m[1], $m[2]);
+        }
+    }
+
+    // Comments CRUD (authenticated)
+    if (preg_match('#^/maps/([a-zA-Z0-9-]+)/comments$#', $path, $m) === 1) {
+        if ($method === 'GET') {
+            CommentController::indexOwned($pdo, $user, $m[1]);
+        }
+        if ($method === 'POST') {
+            CommentController::createOwned($pdo, $user, $m[1]);
+        }
+    }
+    if (preg_match('#^/maps/([a-zA-Z0-9-]+)/comments/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        if ($method === 'PATCH') {
+            CommentController::updateOwned($pdo, $user, $m[1], $m[2]);
+        }
+        if ($method === 'DELETE') {
+            CommentController::deleteOwned($pdo, $user, $m[1], $m[2]);
+        }
+    }
+
+    // Monitor host controls (authenticated)
+    if ($method === 'POST' && $path === '/monitor/pair') {
+        MonitorController::pair($pdo, $user);
+    }
+    if ($method === 'GET' && $path === '/monitor/active') {
+        MonitorController::active($pdo, $user);
+    }
+    if (preg_match('#^/monitor/([a-zA-Z0-9-]+)/control$#', $path, $m) === 1 && $method === 'PATCH') {
+        MonitorController::control($pdo, $user, $m[1]);
+    }
+    if (preg_match('#^/monitor/([a-zA-Z0-9-]+)$#', $path, $m) === 1 && $method === 'DELETE') {
+        MonitorController::disconnect($pdo, $user, $m[1]);
     }
 
     // Attachments

@@ -15,6 +15,10 @@ import {
   MapPin,
   Printer,
   GraduationCap,
+  Share2,
+  MessageSquare,
+  Timer,
+  Vote,
 } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
@@ -58,6 +62,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const setAppearanceOpen = useEditorStore((s) => s.setAppearanceOpen);
   const setPrintOpen = useEditorStore((s) => s.setPrintOpen);
   const startTutorial = useEditorStore((s) => s.startTutorial);
+  const setShareModalOpen = useEditorStore((s) => s.setShareModalOpen);
+  const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
+  const startTimer = useEditorStore((s) => s.startTimer);
+  const startVoteSession = useEditorStore((s) => s.startVoteSession);
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -195,6 +203,34 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: '印刷 / PDFプレビュー',
         icon: <Printer className="w-4 h-4" />,
         run: () => setPrintOpen(true),
+      },
+      {
+        id: 'share-modal',
+        group: '共同編集・投影',
+        label: '共有リンク・Observer・Monitor投影設定',
+        icon: <Share2 className="w-4 h-4" />,
+        run: () => setShareModalOpen(true),
+      },
+      {
+        id: 'open-comments',
+        group: '共同編集・投影',
+        label: 'コメントパネルを開く',
+        icon: <MessageSquare className="w-4 h-4" />,
+        run: () => setCommentDrawerOpen(true),
+      },
+      {
+        id: 'start-timer-3m',
+        group: 'ワークショップ',
+        label: 'ブレストタイマー開始（3分）',
+        icon: <Timer className="w-4 h-4" />,
+        run: () => startTimer(180, 'ブレインストーミング'),
+      },
+      {
+        id: 'start-vote',
+        group: 'ワークショップ',
+        label: 'ライブ投票を開始（1人3票）',
+        icon: <Vote className="w-4 h-4" />,
+        run: () => startVoteSession(3, true),
       },
       {
         id: 'tutorial',

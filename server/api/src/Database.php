@@ -139,7 +139,124 @@ CREATE TABLE IF NOT EXISTS templates (
     created_at INTEGER NOT NULL,
     FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS map_shares (
+    id TEXT PRIMARY KEY,
+    map_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    token TEXT UNIQUE NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'share',
+    permission TEXT NOT NULL DEFAULT 'viewer',
+    observer_mode TEXT NOT NULL DEFAULT 'guided',
+    password_hash TEXT,
+    expires_at INTEGER,
+    allow_copy INTEGER NOT NULL DEFAULT 1,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_shares_map ON map_shares(map_id);
+CREATE INDEX IF NOT EXISTS idx_map_shares_token ON map_shares(token);
+
+CREATE TABLE IF NOT EXISTS map_updates (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    map_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    user_name TEXT NOT NULL DEFAULT '',
+    update_b64 TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_updates_map_seq ON map_updates(map_id, seq);
+
+CREATE TABLE IF NOT EXISTS map_presence (
+    map_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    user_id TEXT,
+    user_name TEXT NOT NULL,
+    avatar_color TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    cursor_x REAL,
+    cursor_y REAL,
+    selected_node_id TEXT,
+    camera_json TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (map_id, client_id),
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS webrtc_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    map_id TEXT NOT NULL,
+    from_client_id TEXT NOT NULL,
+    to_client_id TEXT NOT NULL,
+    signal_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_webrtc_signals_target ON webrtc_signals(map_id, to_client_id, id);
+
+CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY,
+    map_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    author_id TEXT,
+    author_name TEXT NOT NULL,
+    author_color TEXT NOT NULL,
+    body TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_comments_map_node ON comments(map_id, node_id, created_at);
+
+CREATE TABLE IF NOT EXISTS monitor_sessions (
+    id TEXT PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    monitor_token TEXT NOT NULL,
+    map_id TEXT,
+    host_user_id TEXT,
+    host_client_id TEXT,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    projection_mode TEXT NOT NULL DEFAULT 'follow',
+    spotlight_node_id TEXT,
+    clean_view INTEGER NOT NULL DEFAULT 1,
+    frozen INTEGER NOT NULL DEFAULT 0,
+    blackout INTEGER NOT NULL DEFAULT 0,
+    allow_map_switch INTEGER NOT NULL DEFAULT 0,
+    camera_json TEXT,
+    paired_at INTEGER,
+    last_heartbeat INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_monitor_host ON monitor_sessions(host_user_id, status);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    reset_at INTEGER NOT NULL
+);
 SQL);
+
+        // Safe column migrations for existing databases
+        $cols = $pdo->query('PRAGMA table_info(maps)')->fetchAll();
+        $hasYjsCol = false;
+        foreach ($cols as $col) {
+            if (($col['name'] ?? '') === 'yjs_state_b64') {
+                $hasYjsCol = true;
+                break;
+            }
+        }
+        if (!$hasYjsCol) {
+            $pdo->exec('ALTER TABLE maps ADD COLUMN yjs_state_b64 TEXT');
+        }
 
         // Optional FTS5 virtual table for ultra-fast full-text search
         try {

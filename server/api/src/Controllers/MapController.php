@@ -26,6 +26,8 @@ final class MapController
             $where[] = 'm.deleted_at IS NULL';
             if ($view === 'favorites') {
                 $where[] = 'm.is_favorite = 1';
+            } elseif ($view === 'shared') {
+                $where[] = 'EXISTS (SELECT 1 FROM map_shares ms WHERE ms.map_id = m.id AND ms.is_active = 1)';
             }
         }
 
@@ -83,8 +85,14 @@ final class MapController
         $rows = $stmt->fetchAll();
 
         $tagMap = self::loadTagsByMap($pdo, array_column($rows, 'id'));
+        $sharedSet = [];
+        $shStmt = $pdo->prepare('SELECT DISTINCT map_id FROM map_shares WHERE created_by = ? AND is_active = 1 AND (expires_at IS NULL OR expires_at > ?)');
+        $shStmt->execute([$user['id'], time()]);
+        foreach ($shStmt->fetchAll() as $sr) {
+            $sharedSet[(string) $sr['map_id']] = true;
+        }
 
-        $maps = array_map(static function (array $r) use ($tagMap): array {
+        $maps = array_map(static function (array $r) use ($tagMap, $sharedSet): array {
             $id = (string) $r['id'];
             return [
                 'id' => $id,
@@ -96,6 +104,7 @@ final class MapController
                 'createdAt' => (int) $r['created_at'],
                 'updatedAt' => (int) $r['updated_at'],
                 'tagIds' => $tagMap[$id] ?? [],
+                'hasActiveShares' => isset($sharedSet[$id]),
             ];
         }, $rows);
 
@@ -172,6 +181,9 @@ final class MapController
             $doc = self::createStarterDoc((string) $row['title'], 'blank');
         }
         $tagMap = self::loadTagsByMap($pdo, [$mapId]);
+        $seqStmt = $pdo->prepare('SELECT COALESCE(MAX(seq), 0) AS latest_seq FROM map_updates WHERE map_id = ?');
+        $seqStmt->execute([$mapId]);
+        $latestSeq = (int) ($seqStmt->fetch()['latest_seq'] ?? 0);
 
         Http::json([
             'map' => [
@@ -179,6 +191,8 @@ final class MapController
                 'folderId' => $row['folder_id'] !== null ? (string) $row['folder_id'] : null,
                 'title' => (string) $row['title'],
                 'document' => $doc,
+                'yjsState' => $row['yjs_state_b64'] ?? null,
+                'latestSeq' => $latestSeq,
                 'thumbnailSvg' => $row['thumbnail_svg'] !== null ? (string) $row['thumbnail_svg'] : null,
                 'isFavorite' => ((int) $row['is_favorite']) === 1,
                 'deletedAt' => $row['deleted_at'] !== null ? (int) $row['deleted_at'] : null,

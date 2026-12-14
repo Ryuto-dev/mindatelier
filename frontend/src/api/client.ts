@@ -3,14 +3,25 @@ import type {
   EnvCheck,
   FolderItem,
   MapDetail,
+  MapShareItem,
   MapSummary,
   MindMapDocument,
+  MonitorSessionInfo,
   NodeAttachment,
+  NodeComment,
+  ObserverMode,
+  ProjectionMode,
+  PublicMapResponse,
+  ShareMode,
+  SharePermission,
   SiteInfo,
+  SyncResponse,
   TagItem,
   TemplateItem,
   UserPreferences,
   UserProfile,
+  VoteSession,
+  WebRtcSignalItem,
 } from '../types/mindmap';
 
 declare global {
@@ -27,16 +38,22 @@ export function setCsrfToken(token: string): void {
   }
 }
 
-export function apiBase(): string {
+export function appBasePath(): string {
   const base = typeof window !== 'undefined' ? window.__MINDATELIER_BASE__ ?? '' : '';
-  return `${base.replace(/\/$/, '')}/api`;
+  return base.replace(/\/$/, '');
+}
+
+export function apiBase(): string {
+  return `${appBasePath()}/api`;
 }
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  passwordRequired?: boolean;
+  constructor(message: string, status: number, passwordRequired = false) {
     super(message);
     this.status = status;
+    this.passwordRequired = passwordRequired;
   }
 }
 
@@ -69,7 +86,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    throw new ApiError((data.error as string) || `Request failed (${res.status})`, res.status);
+    throw new ApiError(
+      (data.error as string) || `Request failed (${res.status})`,
+      res.status,
+      Boolean(data.passwordRequired)
+    );
   }
 
   return data as T;
@@ -211,7 +232,7 @@ export const api = {
   },
 
   async listMaps(params: {
-    view?: 'all' | 'recent' | 'favorites' | 'trash';
+    view?: 'all' | 'recent' | 'favorites' | 'shared' | 'trash';
     folderId?: string;
     tagId?: string;
     q?: string;
@@ -275,6 +296,283 @@ export const api = {
     return request(`/maps/${id}/backlinks`);
   },
 
+  // Real-time Yjs Sync & WebRTC Signaling
+  async syncMap(
+    mapId: string,
+    payload: {
+      sinceSeq: number;
+      clientId: string;
+      userName: string;
+      avatarColor: string;
+      updates?: string[];
+      fullDocument?: MindMapDocument;
+      yjsState?: string;
+      thumbnailSvg?: string;
+      presence?: {
+        cursorX: number | null;
+        cursorY: number | null;
+        selectedNodeId: string | null;
+        camera?: { x: number; y: number; zoom: number };
+      };
+    }
+  ): Promise<SyncResponse> {
+    return request(`/maps/${mapId}/sync`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async signalMap(
+    mapId: string,
+    payload: {
+      clientId: string;
+      toClientId?: string;
+      type?: 'offer' | 'answer' | 'ice';
+      payload?: unknown;
+    }
+  ): Promise<{ signals: WebRtcSignalItem[] }> {
+    return request(`/maps/${mapId}/signal`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // Shares CRUD
+  async listShares(mapId: string): Promise<{ shares: MapShareItem[] }> {
+    return request(`/maps/${mapId}/shares`);
+  },
+
+  async createShare(
+    mapId: string,
+    payload: {
+      mode?: ShareMode;
+      permission?: SharePermission;
+      observerMode?: ObserverMode;
+      password?: string;
+      expiresInHours?: number | null;
+      allowCopy?: boolean;
+    }
+  ): Promise<{ share: MapShareItem }> {
+    return request(`/maps/${mapId}/shares`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateShare(
+    mapId: string,
+    shareId: string,
+    payload: {
+      permission?: SharePermission;
+      observerMode?: ObserverMode;
+      password?: string | null;
+      expiresInHours?: number | null;
+      allowCopy?: boolean;
+      isActive?: boolean;
+      regenerateToken?: boolean;
+    }
+  ): Promise<{ share: MapShareItem }> {
+    return request(`/maps/${mapId}/shares/${shareId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteShare(mapId: string, shareId: string): Promise<void> {
+    await request(`/maps/${mapId}/shares/${shareId}`, { method: 'DELETE' });
+  },
+
+  // Public Share / Observer / Embed endpoints
+  async getPublicMap(token: string, password?: string): Promise<PublicMapResponse> {
+    const headers: Record<string, string> = {};
+    if (password) headers['X-Share-Password'] = password;
+    return request(`/public/${token}`, { headers });
+  },
+
+  async unlockPublicMap(token: string, password: string): Promise<PublicMapResponse> {
+    return request(`/public/${token}/unlock`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+
+  async syncPublicMap(
+    token: string,
+    payload: {
+      sinceSeq: number;
+      clientId: string;
+      userName: string;
+      avatarColor: string;
+      updates?: string[];
+      fullDocument?: MindMapDocument;
+      yjsState?: string;
+      thumbnailSvg?: string;
+      presence?: {
+        cursorX: number | null;
+        cursorY: number | null;
+        selectedNodeId: string | null;
+        camera?: { x: number; y: number; zoom: number };
+      };
+    }
+  ): Promise<SyncResponse> {
+    return request(`/public/${token}/sync`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async signalPublicMap(
+    token: string,
+    payload: {
+      clientId: string;
+      toClientId?: string;
+      type?: 'offer' | 'answer' | 'ice';
+      payload?: unknown;
+    }
+  ): Promise<{ signals: WebRtcSignalItem[] }> {
+    return request(`/public/${token}/signal`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async votePublicMap(
+    token: string,
+    payload: { nodeId: string; voterKey: string; delta: 1 | -1 }
+  ): Promise<{ voteSession: VoteSession }> {
+    return request(`/public/${token}/vote`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  publicAttachmentUrl(token: string, attId: string): string {
+    return `${apiBase()}/public/${token}/attachments/${attId}`;
+  },
+
+  // Comments CRUD
+  async listComments(mapId: string, shareToken?: string | null): Promise<{ comments: NodeComment[] }> {
+    const path = shareToken ? `/public/${shareToken}/comments` : `/maps/${mapId}/comments`;
+    return request(path);
+  },
+
+  async createComment(
+    mapId: string,
+    payload: { nodeId: string; body: string; authorName?: string; authorColor?: string },
+    shareToken?: string | null
+  ): Promise<{ comment: NodeComment }> {
+    const path = shareToken ? `/public/${shareToken}/comments` : `/maps/${mapId}/comments`;
+    return request(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateComment(
+    mapId: string,
+    commentId: string,
+    payload: { resolved?: boolean; body?: string },
+    shareToken?: string | null
+  ): Promise<{ comment: NodeComment }> {
+    const path = shareToken
+      ? `/public/${shareToken}/comments/${commentId}`
+      : `/maps/${mapId}/comments/${commentId}`;
+    return request(path, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteComment(
+    mapId: string,
+    commentId: string,
+    shareToken?: string | null
+  ): Promise<void> {
+    const path = shareToken
+      ? `/public/${shareToken}/comments/${commentId}`
+      : `/maps/${mapId}/comments/${commentId}`;
+    await request(path, { method: 'DELETE' });
+  },
+
+  // Monitor mode endpoints
+  async registerMonitor(): Promise<{ sessionId: string; code: string; monitorToken: string }> {
+    return request('/monitor/register', { method: 'POST' });
+  },
+
+  async streamMonitor(
+    sessionId: string,
+    monitorToken: string,
+    sinceSeq = 0
+  ): Promise<{
+    status: 'waiting' | 'paired' | 'closed';
+    code: string;
+    projectionMode?: ProjectionMode;
+    spotlightNodeId?: string | null;
+    cleanView?: boolean;
+    frozen?: boolean;
+    blackout?: boolean;
+    allowMapSwitch?: boolean;
+    camera?: { x: number; y: number; zoom: number } | null;
+    latestSeq?: number;
+    updates?: Array<{ seq: number; clientId: string; userName: string; data: string }>;
+    map: {
+      id: string;
+      title: string;
+      document: MindMapDocument;
+      updatedAt: number;
+    } | null;
+  }> {
+    return request(`/monitor/${sessionId}/stream?sinceSeq=${sinceSeq}&token=${encodeURIComponent(monitorToken)}`);
+  },
+
+  monitorAttachmentUrl(sessionId: string, monitorToken: string, attId: string): string {
+    return `${apiBase()}/monitor/${sessionId}/attachments/${attId}?token=${encodeURIComponent(monitorToken)}`;
+  },
+
+  async pairMonitor(payload: {
+    code: string;
+    mapId: string;
+    clientId?: string;
+    projectionMode?: ProjectionMode;
+    spotlightNodeId?: string | null;
+    cleanView?: boolean;
+    allowMapSwitch?: boolean;
+  }): Promise<{ monitor: MonitorSessionInfo }> {
+    return request('/monitor/pair', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async listActiveMonitors(mapId?: string): Promise<{ monitors: MonitorSessionInfo[] }> {
+    const qs = mapId ? `?mapId=${encodeURIComponent(mapId)}` : '';
+    return request(`/monitor/active${qs}`);
+  },
+
+  async controlMonitor(
+    sessionId: string,
+    payload: {
+      projectionMode?: ProjectionMode;
+      spotlightNodeId?: string | null;
+      cleanView?: boolean;
+      frozen?: boolean;
+      blackout?: boolean;
+      allowMapSwitch?: boolean;
+      mapId?: string;
+      camera?: { x: number; y: number; zoom: number };
+    }
+  ): Promise<{ monitor: MonitorSessionInfo }> {
+    return request(`/monitor/${sessionId}/control`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async disconnectMonitor(sessionId: string): Promise<void> {
+    await request(`/monitor/${sessionId}`, { method: 'DELETE' });
+  },
+
+  // Attachments
   async uploadAttachment(mapId: string, nodeId: string, file: File): Promise<{ attachment: NodeAttachment }> {
     const fd = new FormData();
     fd.append('nodeId', nodeId);

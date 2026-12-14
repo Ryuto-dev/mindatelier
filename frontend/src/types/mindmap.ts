@@ -3,6 +3,11 @@ export type CanvasGridType = 'none' | 'dots' | 'grid';
 export type NodeShape = 'rounded' | 'pill' | 'rect' | 'underline' | 'none';
 export type ViewMode = 'map' | 'outline' | 'split';
 
+export type SharePermission = 'owner' | 'editor' | 'commenter' | 'viewer' | 'observer';
+export type ShareMode = 'share' | 'observer' | 'embed';
+export type ObserverMode = 'guided' | 'free';
+export type ProjectionMode = 'follow' | 'spotlight' | 'presentation';
+
 export interface NodeStyle {
   bgColor?: string;
   textColor?: string;
@@ -68,6 +73,31 @@ export interface MindBoundary {
   label?: string;
 }
 
+export interface WorkshopTimer {
+  id: string;
+  running: boolean;
+  durationSec: number;
+  remainingSec: number;
+  endsAt: number | null; // epoch ms when running
+  label?: string;
+  updatedAt: number;
+}
+
+export interface VoteSession {
+  id: string;
+  active: boolean;
+  revealed: boolean;
+  maxVotesPerUser: number;
+  anonymous: boolean;
+  votes: Record<string, Record<string, number>>; // voterKey -> nodeId -> count
+  updatedAt: number;
+}
+
+export interface WorkshopSession {
+  timer?: WorkshopTimer;
+  voteSession?: VoteSession;
+}
+
 export interface MindMapMeta {
   title: string;
   themeId: string;
@@ -80,6 +110,7 @@ export interface MindMapDocument {
   nodes: Record<string, MindNode>;
   connections?: Record<string, MindConnection>;
   boundaries?: Record<string, MindBoundary>;
+  session?: WorkshopSession;
 }
 
 export interface UserPreferences {
@@ -131,10 +162,107 @@ export interface MapSummary {
   createdAt: number;
   updatedAt: number;
   tagIds: string[];
+  hasActiveShares?: boolean;
 }
 
 export interface MapDetail extends MapSummary {
   document: MindMapDocument;
+  yjsState?: string | null;
+  latestSeq?: number;
+}
+
+export interface MapShareItem {
+  id: string;
+  mapId: string;
+  token: string;
+  mode: ShareMode;
+  permission: SharePermission;
+  observerMode: ObserverMode;
+  hasPassword: boolean;
+  expiresAt: number | null;
+  allowCopy: boolean;
+  isActive: boolean;
+  createdAt: number;
+}
+
+export interface PeerPresence {
+  clientId: string;
+  userName: string;
+  avatarColor: string;
+  role: SharePermission;
+  cursorX: number | null;
+  cursorY: number | null;
+  selectedNodeId: string | null;
+  updatedAt: number;
+}
+
+export interface NodeComment {
+  id: string;
+  mapId: string;
+  nodeId: string;
+  authorId: string | null;
+  authorName: string;
+  authorColor: string;
+  body: string;
+  resolved: boolean;
+  createdAt: number;
+}
+
+export interface MonitorSessionInfo {
+  id: string;
+  code: string;
+  mapId: string | null;
+  status: 'waiting' | 'paired' | 'closed';
+  projectionMode: ProjectionMode;
+  spotlightNodeId: string | null;
+  cleanView: boolean;
+  frozen: boolean;
+  blackout: boolean;
+  allowMapSwitch: boolean;
+  camera: { x: number; y: number; zoom: number } | null;
+  pairedAt: number | null;
+  lastHeartbeat: number;
+}
+
+export interface PublicMapResponse {
+  map: {
+    id: string;
+    title: string;
+    document: MindMapDocument;
+    yjsState: string | null;
+    latestSeq: number;
+    updatedAt: number;
+  };
+  share: {
+    id: string;
+    mode: ShareMode;
+    permission: SharePermission;
+    observerMode: ObserverMode;
+    allowCopy: boolean;
+    expiresAt: number | null;
+  };
+  hostCamera: { x: number; y: number; zoom: number } | null;
+}
+
+export interface RemoteYjsUpdate {
+  seq: number;
+  clientId: string;
+  userName: string;
+  data: string;
+}
+
+export interface SyncResponse {
+  latestSeq: number;
+  updates: RemoteYjsUpdate[];
+  peers: PeerPresence[];
+  hostCamera: { x: number; y: number; zoom: number } | null;
+  voteSession?: VoteSession | null;
+}
+
+export interface WebRtcSignalItem {
+  fromClientId: string;
+  type: 'offer' | 'answer' | 'ice';
+  payload: unknown;
 }
 
 export interface TemplateItem {
