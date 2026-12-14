@@ -131,6 +131,7 @@ export const App: React.FC = () => {
     return (
       <Editor
         mapId={activeMapId}
+        user={user}
         appTheme={appTheme}
         wheelMode={wheelMode}
         onSetAppTheme={handleSetAppTheme}

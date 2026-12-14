@@ -429,7 +429,7 @@ final class MapController
                     'title' => $title,
                     'themeId' => 'atelier-light',
                     'layoutType' => 'mindmap',
-                    'canvasGrid' => 'dots',
+                    'canvasGrid' => 'none',
                 ],
                 'nodes' => [
                     'node-root' => [
@@ -439,7 +439,7 @@ final class MapController
                         'order' => 'a0',
                         'text' => $title,
                         'collapsed' => false,
-                        'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                        'style' => ['bold' => true, 'fontSize' => 19],
                     ],
                     'n-1' => ['id' => 'n-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => '目的・ゴール', 'collapsed' => false, 'style' => ['bold' => true]],
                     'n-2' => ['id' => 'n-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'アイデア候補', 'collapsed' => false, 'style' => ['bold' => true]],
@@ -455,7 +455,7 @@ final class MapController
                     'title' => $title,
                     'themeId' => 'atelier-light',
                     'layoutType' => 'mindmap',
-                    'canvasGrid' => 'dots',
+                    'canvasGrid' => 'none',
                 ],
                 'nodes' => [
                     'node-root' => [
@@ -465,7 +465,7 @@ final class MapController
                         'order' => 'a0',
                         'text' => $title,
                         'collapsed' => false,
-                        'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                        'style' => ['bold' => true, 'fontSize' => 19],
                     ],
                     'm-1' => ['id' => 'm-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'アジェンダ', 'collapsed' => false, 'style' => ['bold' => true]],
                     'm-2' => ['id' => 'm-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => '決定事項', 'collapsed' => false, 'style' => ['bold' => true]],
@@ -480,7 +480,7 @@ final class MapController
                 'title' => $title,
                 'themeId' => 'atelier-light',
                 'layoutType' => 'mindmap',
-                'canvasGrid' => 'dots',
+                'canvasGrid' => 'none',
             ],
             'nodes' => [
                 'node-root' => [
@@ -490,7 +490,7 @@ final class MapController
                     'order' => 'a0',
                     'text' => $title,
                     'collapsed' => false,
-                    'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                    'style' => ['bold' => true, 'fontSize' => 19],
                 ],
                 'node-1' => [
                     'id' => 'node-1',

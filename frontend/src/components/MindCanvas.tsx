@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileText, Plus } from 'lucide-react';
 import {
   computeLayout,
   findSpatialNeighbor,
@@ -97,6 +98,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
       return {
         nodes: new Map(),
         edges: [],
+        junctions: [],
         childrenMap: new Map(),
         rootId: null,
         floatingRoots: [],
@@ -119,25 +121,28 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     });
   }, [setCamera]);
 
-  const fitView = useCallback(() => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const b = layoutRef.current.bounds;
-    const contentW = Math.max(240, b.maxX - b.minX);
-    const contentH = Math.max(180, b.maxY - b.minY);
-    const pad = 96;
-    const zoom = Math.max(
-      0.2,
-      Math.min(1.4, Math.min((rect.width - pad) / contentW, (rect.height - pad) / contentH))
-    );
-    const cx = (b.minX + b.maxX) / 2;
-    const cy = (b.minY + b.maxY) / 2;
-    setCamera({
-      x: rect.width / 2 - cx * zoom,
-      y: rect.height / 2 - cy * zoom,
-      zoom,
-    });
-  }, [setCamera]);
+  const fitView = useCallback(
+    (maxZoom = 1.15) => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const b = layoutRef.current.bounds;
+      const contentW = Math.max(240, b.maxX - b.minX);
+      const contentH = Math.max(180, b.maxY - b.minY);
+      const pad = 120;
+      const zoom = Math.max(
+        0.2,
+        Math.min(maxZoom, Math.min((rect.width - pad) / contentW, (rect.height - pad) / contentH))
+      );
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      setCamera({
+        x: rect.width / 2 - cx * zoom,
+        y: rect.height / 2 - cy * zoom,
+        zoom,
+      });
+    },
+    [setCamera]
+  );
 
   const focusNode = useCallback(
     (nodeId: string) => {
@@ -155,7 +160,11 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   );
 
   useEffect(() => {
-    onLayoutReady?.({ fitView, centerRoot, focusNode });
+    onLayoutReady?.({
+      fitView: () => fitView(1.15),
+      centerRoot,
+      focusNode,
+    });
   }, [onLayoutReady, fitView, centerRoot, focusNode]);
 
   // Initial centering/fitting when map first loads
@@ -169,8 +178,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
       const b = layoutRef.current.bounds;
       const contentW = b.maxX - b.minX;
       const contentH = b.maxY - b.minY;
-      if (contentW > viewportRect.width * 0.88 || contentH > viewportRect.height * 0.82) {
-        fitView();
+      if (contentW > viewportRect.width * 0.86 || contentH > viewportRect.height * 0.8) {
+        fitView(1.0);
       } else {
         centerRoot();
       }
@@ -196,8 +205,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   const commitEdit = useCallback(
     (exitEdit = true) => {
       if (!editingNodeId) return;
-      const trimmed = editDraft;
-      updateNodeText(editingNodeId, trimmed);
+      updateNodeText(editingNodeId, editDraft);
       if (exitEdit) stopEditing();
     },
     [editingNodeId, editDraft, updateNodeText, stopEditing]
@@ -256,7 +264,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'h') {
         e.preventDefault();
-        fitView();
+        fitView(1.15);
         return;
       }
       if (e.key === 'F6') {
@@ -336,7 +344,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
         return;
       }
 
-      // Direct typing starts inline editing immediately (MindMeister-style!)
       if (!mod && !e.altKey && e.key.length === 1) {
         e.preventDefault();
         startEditing(sel, e.key);
@@ -401,7 +408,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     }
   };
 
-  // Dragging canvas or node
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (editingNodeId) {
       commitEdit(true);
@@ -492,7 +498,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
           const worldX = (e.clientX - rect.left - camera.x) / camera.zoom;
           const worldY = (e.clientY - rect.top - camera.y) / camera.zoom;
 
-          // Find target node under pointer (excluding self & descendants)
           const isDescendant = (candidateId: string): boolean => {
             let cur: string | null = candidateId;
             while (cur) {
@@ -637,7 +642,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     addFloatingTopic(Math.round(worldX), Math.round(worldY), true);
   };
 
-  // Focus mode active chain (ancestors + descendants of selected node)
+  // Focus mode active chain
   const focusChain = useMemo(() => {
     if (!focusMode || !selectedNodeId || !doc) return null;
     const set = new Set<string>();
@@ -689,6 +694,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     return maxX >= viewMinX && minX <= viewMaxX && maxY >= viewMinY && minY <= viewMaxY;
   });
 
+  const visibleJunctions = layout.junctions.filter(
+    (j) => j.x >= viewMinX && j.x <= viewMaxX && j.y >= viewMinY && j.y <= viewMaxY
+  );
+
   // Grid background CSS
   let bgStyle: React.CSSProperties = { backgroundColor: theme.canvasBg };
   const gridStep = Math.max(12, 24 * camera.zoom);
@@ -710,6 +719,9 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   }
 
   const selectedLayoutNode = selectedNodeId ? layout.nodes.get(selectedNodeId) ?? null : null;
+  const selectedMindNode = selectedNodeId ? doc.nodes[selectedNodeId] ?? null : null;
+  const selectedIsPrimaryRoot =
+    selectedMindNode !== null && selectedMindNode.parentId === null && !selectedMindNode.isFloating;
 
   return (
     <div
@@ -736,7 +748,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* SVG Edges Layer */}
+        {/* SVG Edges & Junction Rings Layer */}
         <svg
           className="overflow-visible absolute top-0 left-0 pointer-events-none"
           width="1"
@@ -754,9 +766,59 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                 stroke={edge.color}
                 strokeWidth={edge.strokeWidth}
                 strokeLinecap="round"
-                opacity={dimmed ? 0.14 : 0.88}
+                opacity={dimmed ? 0.14 : 0.92}
                 className="transition-opacity duration-200"
               />
+            );
+          })}
+
+          {/* Hollow circular junction rings (click to collapse / expand) */}
+          {visibleJunctions.map((j) => {
+            const dimmed = focusChain !== null && !focusChain.has(j.nodeId);
+            return (
+              <g
+                key={`j-${j.nodeId}`}
+                opacity={dimmed ? 0.16 : 1}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleCollapse(j.nodeId);
+                }}
+                className="pointer-events-auto cursor-pointer"
+              >
+                <circle cx={j.x} cy={j.y} r={12} fill="transparent" />
+                {j.collapsed ? (
+                  <>
+                    <rect
+                      x={j.x - 13}
+                      y={j.y - 9}
+                      width={26}
+                      height={18}
+                      rx={9}
+                      fill={j.color}
+                    />
+                    <text
+                      x={j.x}
+                      y={j.y + 3.5}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize="10"
+                      fontWeight="700"
+                    >
+                      +{j.hiddenChildCount}
+                    </text>
+                  </>
+                ) : (
+                  <circle
+                    cx={j.x}
+                    cy={j.y}
+                    r={4.8}
+                    fill={theme.canvasBg}
+                    stroke={j.color}
+                    strokeWidth={2.2}
+                  />
+                )}
+              </g>
             );
           })}
 
@@ -774,7 +836,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                 y1={target.y}
                 x2={curX}
                 y2={curY}
-                stroke="#4f46e5"
+                stroke="#2563eb"
                 strokeWidth={2.5}
                 strokeDasharray="6 4"
               />
@@ -802,33 +864,53 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
             ? (dragNode.curClientY - dragNode.startClientY) / camera.zoom
             : 0;
 
-          const shape = node.style.shape ?? (isRoot ? 'pill' : 'rounded');
-          let borderRadius = '12px';
+          const shape = node.style.shape ?? (isRoot ? theme.rootShape : theme.defaultNodeShape);
+          const hasCustomBg = Boolean(node.style.bgColor);
+          const isBorderless = shape === 'none' && !hasCustomBg;
+
+          let borderRadius = '10px';
           if (shape === 'pill') borderRadius = '9999px';
           else if (shape === 'rect') borderRadius = '4px';
-          else if (shape === 'underline' || shape === 'none') borderRadius = '4px';
+          else if (shape === 'underline') borderRadius = '4px';
 
-          const bgColor =
-            shape === 'underline' || shape === 'none'
-              ? 'transparent'
-              : node.style.bgColor ?? (isRoot ? theme.rootBg : theme.nodeBg);
+          const bgColor = isBorderless
+            ? isSelected
+              ? theme.isDark
+                ? 'rgba(56, 189, 248, 0.1)'
+                : 'rgba(37, 99, 235, 0.04)'
+              : 'transparent'
+            : shape === 'underline'
+            ? 'transparent'
+            : node.style.bgColor ?? (isRoot ? theme.rootBg : theme.nodeBg);
+
           const textColor = node.style.textColor ?? (isRoot ? theme.rootText : theme.nodeText);
+          const focusRingColor = theme.isDark ? '#38bdf8' : '#2563eb';
           const borderColor = isHoverTarget
-            ? '#4f46e5'
+            ? '#10b981'
             : isSelected
-            ? '#6366f1'
+            ? focusRingColor
             : node.style.borderColor ?? (isRoot ? theme.rootBorder : ln.branchColor);
 
           const borderStyleCss: React.CSSProperties =
-            shape === 'underline'
+            isSelected || isHoverTarget
+              ? {
+                  border: `2px solid ${borderColor}`,
+                  boxShadow: isHoverTarget
+                    ? '0 0 0 4px rgba(16, 185, 129, 0.22)'
+                    : '0 2px 10px rgba(37, 99, 235, 0.12)',
+                }
+              : shape === 'underline'
               ? {
                   borderBottom: `2.5px solid ${borderColor}`,
                   boxShadow: 'none',
                 }
-              : shape === 'none'
-              ? { boxShadow: 'none' }
+              : isBorderless
+              ? {
+                  border: '2px solid transparent',
+                  boxShadow: 'none',
+                }
               : {
-                  border: `${isSelected || isHoverTarget ? 2 : 1.5}px solid ${borderColor}`,
+                  border: `1.5px solid ${borderColor}`,
                 };
 
           return (
@@ -848,18 +930,20 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                 backgroundColor: bgColor,
                 color: textColor,
                 borderRadius,
-                fontSize: `${node.style.fontSize ?? (isRoot ? 18 : 14)}px`,
+                fontSize: `${node.style.fontSize ?? (isRoot ? 19 : 13.5)}px`,
                 fontWeight: node.style.bold ? 700 : isRoot ? 700 : 500,
                 fontStyle: node.style.italic ? 'italic' : 'normal',
                 opacity: dimmed ? 0.16 : isDraggingSelf ? 0.85 : 1,
                 zIndex: isEditing ? 40 : isSelected ? 20 : 10,
                 ...borderStyleCss,
               }}
-              className={`pointer-events-auto absolute max-w-[340px] min-w-[72px] px-3.5 py-2 shadow-sm transition-shadow cursor-pointer ${
-                isSelected ? 'ring-4 ring-indigo-500/25 shadow-lg' : 'hover:shadow-md'
-              } ${isHoverTarget ? 'ring-4 ring-emerald-500/40 scale-105' : ''} ${
-                isMatched ? 'ring-4 ring-amber-400/70' : ''
-              }`}
+              className={`pointer-events-auto absolute max-w-[340px] min-w-[52px] px-2.5 py-1 transition-colors cursor-pointer ${
+                isBorderless && !isSelected
+                  ? theme.isDark
+                    ? 'hover:bg-white/[0.06]'
+                    : 'hover:bg-slate-900/[0.04]'
+                  : ''
+              } ${isMatched ? 'ring-4 ring-amber-400/75' : ''}`}
             >
               {isEditing ? (
                 <textarea
@@ -886,13 +970,27 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                       commitEdit(true);
                     }
                   }}
-                  className="bg-transparent border-0 focus:outline-none resize-none w-full min-w-[110px] leading-snug text-center"
+                  className="bg-transparent border-0 focus:outline-none resize-none w-full min-w-[100px] leading-snug text-center"
                   style={{ color: textColor, fontSize: 'inherit', fontWeight: 'inherit' }}
                 />
               ) : (
-                <div className="whitespace-pre-wrap break-words leading-snug text-center">
-                  {node.text || ' '}
+                <div className="flex items-center justify-center gap-1.5 whitespace-pre-wrap break-words leading-snug text-center">
+                  <span>{node.text || ' '}</span>
+                  {node.noteMarkdown && (
+                    <FileText
+                      className="w-3.5 h-3.5 shrink-0 opacity-60"
+                      aria-label="ノートあり"
+                    />
+                  )}
                 </div>
+              )}
+
+              {/* Subtle selected corner anchor dot */}
+              {isSelected && !isEditing && (
+                <span
+                  style={{ borderColor: focusRingColor, backgroundColor: theme.canvasBg }}
+                  className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full border-[1.5px]"
+                />
               )}
 
               {/* Manual position dot indicator */}
@@ -902,30 +1000,78 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                   className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 border border-white dark:border-slate-900"
                 />
               )}
-
-              {/* Collapse Badge */}
-              {ln.hiddenChildCount > 0 && (
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleCollapse(node.id);
-                  }}
-                  style={{
-                    backgroundColor: ln.branchColor,
-                  }}
-                  className={`absolute top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded-full text-[10px] font-bold text-white shadow cursor-pointer ${
-                    ln.side === 'left' ? '-left-6' : '-right-6'
-                  }`}
-                  title="展開する"
-                >
-                  +{ln.hiddenChildCount}
-                </button>
-              )}
             </div>
           );
         })}
+
+        {/* Direct Circular Blue '+' Quick-Add Buttons on Selected Node */}
+        {selectedLayoutNode &&
+          selectedMindNode &&
+          !editingNodeId &&
+          !dragNode?.active &&
+          !isPanning && (() => {
+            const isLeft = selectedLayoutNode.side === 'left';
+            const isDown = selectedLayoutNode.side === 'down';
+            const childBtnX = isDown
+              ? selectedLayoutNode.x
+              : isLeft
+              ? selectedLayoutNode.x - selectedLayoutNode.width / 2 - 22
+              : selectedLayoutNode.x + selectedLayoutNode.width / 2 + 22;
+            const childBtnY = isDown
+              ? selectedLayoutNode.y + selectedLayoutNode.height / 2 + 20
+              : selectedLayoutNode.y;
+
+            const sibBtnX = isDown
+              ? selectedLayoutNode.x + selectedLayoutNode.width / 2 + 22
+              : selectedLayoutNode.x;
+            const sibBtnY = isDown
+              ? selectedLayoutNode.y
+              : selectedLayoutNode.y + selectedLayoutNode.height / 2 + 20;
+
+            return (
+              <>
+                <button
+                  type="button"
+                  data-quick-add="child"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    addChild(selectedLayoutNode.id, true);
+                  }}
+                  style={{
+                    left: `${childBtnX}px`,
+                    top: `${childBtnY}px`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className="pointer-events-auto absolute z-30 w-6 h-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white shadow-md hover:scale-110 transition-transform flex items-center justify-center cursor-pointer"
+                  title="子トピックを追加 (Tab)"
+                >
+                  <Plus className="w-3.5 h-3.5 stroke-[2.6]" />
+                </button>
+
+                {!selectedIsPrimaryRoot && (
+                  <button
+                    type="button"
+                    data-quick-add="sibling"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      addSibling(selectedLayoutNode.id, true);
+                    }}
+                    style={{
+                      left: `${sibBtnX}px`,
+                      top: `${sibBtnY}px`,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className="pointer-events-auto absolute z-30 w-6 h-6 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white shadow-md hover:scale-110 transition-transform flex items-center justify-center cursor-pointer"
+                    title="兄弟トピックを追加 (Enter)"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[2.6]" />
+                  </button>
+                )}
+              </>
+            );
+          })()}
       </div>
 
       {/* Floating Context Toolbar */}

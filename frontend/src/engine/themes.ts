@@ -1,3 +1,5 @@
+import type { NodeShape } from '../types/mindmap';
+
 export interface MindMapTheme {
   id: string;
   name: string;
@@ -7,26 +9,30 @@ export interface MindMapTheme {
   rootBg: string;
   rootText: string;
   rootBorder: string;
+  rootShape: NodeShape;
   nodeBg: string;
   nodeText: string;
   nodeBorder: string;
+  defaultNodeShape: NodeShape;
   branchPalette: string[];
 }
 
 export const MINDMAP_THEMES: MindMapTheme[] = [
   {
     id: 'atelier-light',
-    name: 'Atelier Light',
+    name: 'Atelier Pure',
     isDark: false,
-    canvasBg: '#f8fafc',
+    canvasBg: '#ffffff',
     gridColor: 'rgba(148, 163, 184, 0.35)',
-    rootBg: '#4f46e5',
-    rootText: '#ffffff',
-    rootBorder: '#4338ca',
-    nodeBg: '#ffffff',
-    nodeText: '#0f172a',
-    nodeBorder: '#e2e8f0',
-    branchPalette: ['#4f46e5', '#0284c7', '#059669', '#d97706', '#e11d48', '#7c3aed', '#0d9488', '#ea580c'],
+    rootBg: 'transparent',
+    rootText: '#0f172a',
+    rootBorder: 'transparent',
+    rootShape: 'none',
+    nodeBg: 'transparent',
+    nodeText: '#1e293b',
+    nodeBorder: 'transparent',
+    defaultNodeShape: 'none',
+    branchPalette: ['#3b82f6', '#8b5cf6', '#ec4899', '#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#f97316'],
   },
   {
     id: 'midnight-dark',
@@ -34,13 +40,15 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     isDark: true,
     canvasBg: '#0b1120',
     gridColor: 'rgba(148, 163, 184, 0.16)',
-    rootBg: '#6366f1',
-    rootText: '#ffffff',
-    rootBorder: '#818cf8',
-    nodeBg: '#1e293b',
-    nodeText: '#f8fafc',
-    nodeBorder: '#334155',
-    branchPalette: ['#818cf8', '#38bdf8', '#34d399', '#fbbf24', '#fb7185', '#c084fc', '#2dd4bf', '#fb923c'],
+    rootBg: 'transparent',
+    rootText: '#f8fafc',
+    rootBorder: 'transparent',
+    rootShape: 'none',
+    nodeBg: 'transparent',
+    nodeText: '#e2e8f0',
+    nodeBorder: 'transparent',
+    defaultNodeShape: 'none',
+    branchPalette: ['#60a5fa', '#a78bfa', '#f472b6', '#fb7185', '#fbbf24', '#34d399', '#22d3ee', '#fb923c'],
   },
   {
     id: 'atelier-pastel',
@@ -51,9 +59,11 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     rootBg: '#ec4899',
     rootText: '#ffffff',
     rootBorder: '#db2777',
+    rootShape: 'pill',
     nodeBg: '#ffffff',
     nodeText: '#334155',
-    nodeBorder: '#f1f5f9',
+    nodeBorder: '#e2e8f0',
+    defaultNodeShape: 'rounded',
     branchPalette: ['#ec4899', '#8b5cf6', '#06b6d4', '#10b981', '#f59e0b', '#f43f5e', '#3b82f6', '#14b8a6'],
   },
   {
@@ -65,9 +75,11 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     rootBg: '#0369a1',
     rootText: '#ffffff',
     rootBorder: '#075985',
+    rootShape: 'pill',
     nodeBg: '#ffffff',
     nodeText: '#0c4a6e',
     nodeBorder: '#bae6fd',
+    defaultNodeShape: 'rounded',
     branchPalette: ['#0284c7', '#0d9488', '#2563eb', '#059669', '#7c3aed', '#0891b2', '#4f46e5', '#0ea5e9'],
   },
   {
@@ -79,9 +91,11 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     rootBg: '#15803d',
     rootText: '#ffffff',
     rootBorder: '#166534',
+    rootShape: 'pill',
     nodeBg: '#ffffff',
     nodeText: '#14532d',
     nodeBorder: '#bbf7d0',
+    defaultNodeShape: 'rounded',
     branchPalette: ['#16a34a', '#0d9488', '#ca8a04', '#0284c7', '#65a30d', '#059669', '#d97706', '#15803d'],
   },
   {
@@ -93,9 +107,11 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     rootBg: '#1d4ed8',
     rootText: '#ffffff',
     rootBorder: '#93c5fd',
+    rootShape: 'rounded',
     nodeBg: '#163a66',
     nodeText: '#e0f2fe',
     nodeBorder: '#60a5fa',
+    defaultNodeShape: 'rounded',
     branchPalette: ['#60a5fa', '#38bdf8', '#93c5fd', '#7dd3fc', '#a5b4fc', '#34d399', '#fde047', '#f9a8d4'],
   },
   {
@@ -107,9 +123,11 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     rootBg: '#b45309',
     rootText: '#fffbeb',
     rootBorder: '#92400e',
-    nodeBg: '#fffdf9',
+    rootShape: 'pill',
+    nodeBg: 'transparent',
     nodeText: '#451a03',
-    nodeBorder: '#fde68a',
+    nodeBorder: 'transparent',
+    defaultNodeShape: 'none',
     branchPalette: ['#d97706', '#b45309', '#059669', '#dc2626', '#2563eb', '#9333ea', '#0d9488', '#ea580c'],
   },
   {
@@ -121,9 +139,11 @@ export const MINDMAP_THEMES: MindMapTheme[] = [
     rootBg: '#facc15',
     rootText: '#000000',
     rootBorder: '#ffffff',
+    rootShape: 'rounded',
     nodeBg: '#111111',
     nodeText: '#ffffff',
     nodeBorder: '#ffffff',
+    defaultNodeShape: 'rounded',
     branchPalette: ['#facc15', '#38bdf8', '#4ade80', '#fb7185', '#c084fc', '#fb923c', '#2dd4bf', '#f472b6'],
   },
 ];

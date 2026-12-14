@@ -27,26 +27,38 @@ export interface LayoutEdge {
   strokeWidth: number;
 }
 
+export interface LayoutJunction {
+  nodeId: string;
+  x: number;
+  y: number;
+  color: string;
+  collapsed: boolean;
+  hiddenChildCount: number;
+  side: 'left' | 'right' | 'down';
+}
+
 export interface LayoutResult {
   nodes: Map<string, LayoutNode>;
   edges: LayoutEdge[];
+  junctions: LayoutJunction[];
   childrenMap: Map<string, MindNode[]>;
   rootId: string | null;
   floatingRoots: MindNode[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
-const H_GAP = 56;
-const V_GAP = 18;
+const H_GAP = 54;
+const ROOT_H_GAP = 74;
+const V_GAP = 14;
 const ORG_H_GAP = 26;
-const ORG_V_GAP = 54;
+const ORG_V_GAP = 58;
 
 function estimateSize(node: MindNode, isRoot: boolean): MeasuredSize {
   const lines = (node.text || ' ').split('\n');
-  const maxChars = Math.max(4, ...lines.map((l) => l.length));
-  const fontSize = node.style.fontSize ?? (isRoot ? 18 : 14);
-  const estWidth = Math.min(340, Math.max(isRoot ? 140 : 96, maxChars * (fontSize * 0.85) + 34));
-  const estHeight = Math.max(isRoot ? 46 : 34, lines.length * (fontSize * 1.45) + 18);
+  const maxChars = Math.max(3, ...lines.map((l) => l.length));
+  const fontSize = node.style.fontSize ?? (isRoot ? 19 : 14);
+  const estWidth = Math.min(340, Math.max(isRoot ? 132 : 76, maxChars * (fontSize * 0.85) + 26));
+  const estHeight = Math.max(isRoot ? 40 : 28, lines.length * (fontSize * 1.45) + 12);
   return { width: estWidth, height: estHeight };
 }
 
@@ -84,7 +96,7 @@ export function buildSafeHierarchy(doc: MindMapDocument): {
     return { rootId: null, floatingRoots: [], childrenMap: new Map(), safeParentMap: new Map() };
   }
 
-  let primaryRoot =
+  const primaryRoot =
     doc.nodes['node-root'] ??
     allNodes.find((n) => n.parentId === null && !n.isFloating) ??
     allNodes[0];
@@ -98,7 +110,6 @@ export function buildSafeHierarchy(doc: MindMapDocument): {
     }
   }
 
-  // Deterministic cycle breaking
   for (const n of allNodes) {
     const chain = new Set<string>();
     let cur: string | null = n.id;
@@ -148,11 +159,13 @@ export function computeLayout(
   const { rootId, floatingRoots, childrenMap } = buildSafeHierarchy(doc);
   const layoutNodes = new Map<string, LayoutNode>();
   const edges: LayoutEdge[] = [];
+  const junctions: LayoutJunction[] = [];
 
   if (!rootId) {
     return {
       nodes: layoutNodes,
       edges,
+      junctions,
       childrenMap,
       rootId: null,
       floatingRoots: [],
@@ -206,7 +219,7 @@ export function computeLayout(
 
   const placeHorizontalSubtree = (
     node: MindNode,
-    anchorX: number, // parent edge x or center
+    anchorX: number,
     centerY: number,
     direction: 'left' | 'right',
     depth: number,
@@ -357,7 +370,7 @@ export function computeLayout(
       height: rootSize.height,
       depth: 0,
       side: 'center',
-      branchColor: theme.rootBg,
+      branchColor: theme.branchPalette[0],
       hiddenChildCount: hiddenRootCount,
     });
 
@@ -391,7 +404,9 @@ export function computeLayout(
 
         let cursorY = -totalSpan / 2;
         const anchorX =
-          dir === 'right' ? rootSize.width / 2 + H_GAP + 14 : -rootSize.width / 2 - H_GAP - 14;
+          dir === 'right'
+            ? rootSize.width / 2 + ROOT_H_GAP
+            : -rootSize.width / 2 - ROOT_H_GAP;
 
         list.forEach((c, idx) => {
           const span = measureVerticalSpan(c.id);
@@ -415,47 +430,160 @@ export function computeLayout(
     placeHorizontalSubtree(fRoot, fx, fy, 'right', 0, color, true, 0, 0);
   });
 
-  // Build smooth Bezier Edges
+  // Build organic Bezier edges + hollow circular junction rings
   for (const [parentId, kids] of childrenMap.entries()) {
     const parentLayout = layoutNodes.get(parentId);
     const parentNode = doc.nodes[parentId];
-    if (!parentLayout || !parentNode || parentNode.collapsed) continue;
+    if (!parentLayout || !parentNode || kids.length === 0) continue;
 
-    for (const child of kids) {
-      const childLayout = layoutNodes.get(child.id);
-      if (!childLayout) continue;
+    const isPrimaryRoot = parentId === rootId;
 
-      let d = '';
-      if (childLayout.side === 'down') {
-        const x1 = parentLayout.x;
-        const y1 = parentLayout.y + parentLayout.height / 2;
+    if (layoutType === 'org') {
+      const jx = parentLayout.x;
+      const jy = parentLayout.y + parentLayout.height / 2 + 18;
+      const jColor = isPrimaryRoot ? theme.branchPalette[0] : parentLayout.branchColor;
+
+      if (!isPrimaryRoot) {
+        edges.push({
+          id: `${parentId}-stem`,
+          fromId: parentId,
+          toId: parentId,
+          d: `M ${parentLayout.x} ${parentLayout.y + parentLayout.height / 2} L ${jx} ${jy}`,
+          color: jColor,
+          strokeWidth: 2,
+        });
+        junctions.push({
+          nodeId: parentId,
+          x: jx,
+          y: jy,
+          color: jColor,
+          collapsed: parentNode.collapsed,
+          hiddenChildCount: parentLayout.hiddenChildCount,
+          side: 'down',
+        });
+      }
+
+      if (parentNode.collapsed) continue;
+      for (const child of kids) {
+        const childLayout = layoutNodes.get(child.id);
+        if (!childLayout) continue;
+        const x1 = isPrimaryRoot ? parentLayout.x : jx;
+        const y1 = isPrimaryRoot ? parentLayout.y + parentLayout.height / 2 : jy;
         const x2 = childLayout.x;
         const y2 = childLayout.y - childLayout.height / 2;
         const midY = (y1 + y2) / 2;
-        d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-      } else {
-        const toRight = childLayout.x >= parentLayout.x;
-        const x1 =
-          parentLayout.depth === 0
-            ? parentLayout.x + (toRight ? parentLayout.width * 0.35 : -parentLayout.width * 0.35)
-            : parentLayout.x + (toRight ? parentLayout.width / 2 : -parentLayout.width / 2);
-        const y1 = parentLayout.y;
-        const x2 = childLayout.x + (toRight ? -childLayout.width / 2 : childLayout.width / 2);
-        const y2 = childLayout.y;
-        const dx = Math.max(24, Math.abs(x2 - x1) * 0.52);
-        const cx1 = x1 + (toRight ? dx : -dx);
-        const cx2 = x2 + (toRight ? -dx : dx);
-        d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
+        edges.push({
+          id: `${parentId}->${child.id}`,
+          fromId: parentId,
+          toId: child.id,
+          d: `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`,
+          color: childLayout.branchColor,
+          strokeWidth: isPrimaryRoot ? 2.4 : 2,
+        });
+      }
+      continue;
+    }
+
+    // Horizontal MindMap / Tree edges
+    if (isPrimaryRoot) {
+      if (parentNode.collapsed) {
+        junctions.push({
+          nodeId: parentId,
+          x: parentLayout.x + parentLayout.width / 2 + 18,
+          y: parentLayout.y,
+          color: theme.branchPalette[0],
+          collapsed: true,
+          hiddenChildCount: parentLayout.hiddenChildCount,
+          side: 'right',
+        });
+        continue;
       }
 
+      for (const child of kids) {
+        const childLayout = layoutNodes.get(child.id);
+        if (!childLayout) continue;
+        const toRight = childLayout.x >= parentLayout.x;
+        const dir = toRight ? 1 : -1;
+        const x1 = parentLayout.x + dir * (parentLayout.width / 2 + 4);
+        const yBias = Math.max(-10, Math.min(10, (childLayout.y - parentLayout.y) * 0.08));
+        const y1 = parentLayout.y + yBias;
+        const x2 = childLayout.x - dir * (childLayout.width / 2 + 2);
+        const y2 = childLayout.y;
+        const dx = Math.abs(x2 - x1);
+
+        // Sweeping organic tree curve from root to L1 branch
+        const cx1 = x1 + dir * Math.max(18, dx * 0.25);
+        const cy1 = y2;
+        const cx2 = x2 - dir * Math.max(20, dx * 0.48);
+        const cy2 = y2;
+
+        edges.push({
+          id: `${parentId}->${child.id}`,
+          fromId: parentId,
+          toId: child.id,
+          d: `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`,
+          color: childLayout.branchColor,
+          strokeWidth: 2.4,
+        });
+      }
+    } else {
+      // Depth >= 1 or floating root: emit horizontal stem + hollow circular junction ring!
+      const dir = parentLayout.side === 'left' ? -1 : 1;
+      const stemStartX = parentLayout.x + dir * (parentLayout.width / 2 + 2);
+      const jx = parentLayout.x + dir * (parentLayout.width / 2 + 18);
+      const jy = parentLayout.y;
+      const jColor = parentLayout.branchColor;
+
       edges.push({
-        id: `${parentId}->${child.id}`,
+        id: `${parentId}-stem`,
         fromId: parentId,
-        toId: child.id,
-        d,
-        color: childLayout.branchColor,
-        strokeWidth: parentLayout.depth === 0 ? 2.8 : 2,
+        toId: parentId,
+        d: `M ${stemStartX} ${jy} L ${jx} ${jy}`,
+        color: jColor,
+        strokeWidth: 2,
       });
+
+      junctions.push({
+        nodeId: parentId,
+        x: jx,
+        y: jy,
+        color: jColor,
+        collapsed: parentNode.collapsed,
+        hiddenChildCount: parentLayout.hiddenChildCount,
+        side: dir === -1 ? 'left' : 'right',
+      });
+
+      if (parentNode.collapsed) continue;
+
+      for (const child of kids) {
+        const childLayout = layoutNodes.get(child.id);
+        if (!childLayout) continue;
+        const toRight = childLayout.x >= jx;
+        const cDir = toRight ? 1 : -1;
+        const x2 = childLayout.x - cDir * (childLayout.width / 2 + 2);
+        const y2 = childLayout.y;
+
+        let d = '';
+        if (Math.abs(y2 - jy) < 3) {
+          d = `M ${jx} ${jy} L ${x2} ${y2}`;
+        } else {
+          const dx = Math.max(16, Math.abs(x2 - jx));
+          const cx1 = jx + cDir * Math.min(20, dx * 0.45);
+          const cy1 = jy;
+          const cx2 = jx + cDir * Math.min(22, dx * 0.5);
+          const cy2 = y2;
+          d = `M ${jx} ${jy} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
+        }
+
+        edges.push({
+          id: `${parentId}->${child.id}`,
+          fromId: parentId,
+          toId: child.id,
+          d,
+          color: childLayout.branchColor,
+          strokeWidth: 2,
+        });
+      }
     }
   }
 
@@ -479,6 +607,7 @@ export function computeLayout(
   return {
     nodes: layoutNodes,
     edges,
+    junctions,
     childrenMap,
     rootId,
     floatingRoots,
@@ -538,34 +667,44 @@ export function findSpatialNeighbor(
 export function generateThumbnailSvg(doc: MindMapDocument): string {
   const layout = computeLayout(doc, new Map());
   const theme = getThemeById(doc.meta.themeId);
-  const pad = 40;
+  const pad = 44;
   const minX = layout.bounds.minX - pad;
   const minY = layout.bounds.minY - pad;
-  const w = Math.max(200, layout.bounds.maxX - layout.bounds.minX + pad * 2);
-  const h = Math.max(140, layout.bounds.maxY - layout.bounds.minY + pad * 2);
+  const w = Math.max(220, layout.bounds.maxX - layout.bounds.minX + pad * 2);
+  const h = Math.max(150, layout.bounds.maxY - layout.bounds.minY + pad * 2);
 
   const edgePaths = layout.edges
     .map(
       (e) =>
-        `<path d="${e.d}" fill="none" stroke="${e.color}" stroke-width="${e.strokeWidth}" stroke-linecap="round" opacity="0.85"/>`
+        `<path d="${e.d}" fill="none" stroke="${e.color}" stroke-width="${e.strokeWidth}" stroke-linecap="round" opacity="0.9"/>`
     )
     .join('');
 
-  const nodeRects = Array.from(layout.nodes.values())
+  const junctionCircles = layout.junctions
+    .slice(0, 60)
+    .map(
+      (j) =>
+        `<circle cx="${j.x.toFixed(1)}" cy="${j.y.toFixed(1)}" r="4" fill="${
+          theme.canvasBg
+        }" stroke="${j.color}" stroke-width="2"/>`
+    )
+    .join('');
+
+  const nodeShapes = Array.from(layout.nodes.values())
     .slice(0, 120)
     .map((n) => {
-      const rx = n.depth === 0 ? n.height / 2 : 8;
-      const fill = n.depth === 0 ? theme.rootBg : theme.nodeBg;
-      const stroke = n.depth === 0 ? theme.rootBorder : n.branchColor;
-      return `<rect x="${(n.x - n.width / 2).toFixed(1)}" y="${(n.y - n.height / 2).toFixed(
+      const rx = n.depth === 0 ? 12 : 6;
+      const fill = n.depth === 0 ? (theme.isDark ? '#1e293b' : '#f1f5f9') : theme.isDark ? '#1e293b' : '#f8fafc';
+      const stroke = n.depth === 0 ? (theme.isDark ? '#64748b' : '#cbd5e1') : n.branchColor;
+      return `<rect x="${(n.x - n.width / 2).toFixed(1)}" y="${(n.y - n.height / 2 + 4).toFixed(
         1
-      )}" width="${n.width.toFixed(1)}" height="${n.height.toFixed(
+      )}" width="${n.width.toFixed(1)}" height="${Math.max(12, n.height - 8).toFixed(
         1
-      )}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+      )}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5" opacity="0.85"/>`;
     })
     .join('');
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX.toFixed(0)} ${minY.toFixed(
     0
-  )} ${w.toFixed(0)} ${h.toFixed(0)}" preserveAspectRatio="xMidYMid meet">${edgePaths}${nodeRects}</svg>`;
+  )} ${w.toFixed(0)} ${h.toFixed(0)}" preserveAspectRatio="xMidYMid meet">${edgePaths}${junctionCircles}${nodeShapes}</svg>`;
 }

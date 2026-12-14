@@ -185,7 +185,7 @@ SQL);
                 'title' => $title,
                 'themeId' => 'atelier-light',
                 'layoutType' => 'mindmap',
-                'canvasGrid' => 'dots',
+                'canvasGrid' => 'none',
             ],
             'nodes' => [
                 $rootId => [
@@ -195,7 +195,7 @@ SQL);
                     'order' => 'a0',
                     'text' => $title,
                     'collapsed' => false,
-                    'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                    'style' => ['bold' => true, 'fontSize' => 19],
                 ],
                 $b1 => [
                     'id' => $b1,

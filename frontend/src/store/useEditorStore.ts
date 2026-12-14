@@ -76,6 +76,7 @@ interface EditorState {
   addSibling: (nodeId: string, enterEdit?: boolean) => string | null;
   addFloatingTopic: (x: number, y: number, enterEdit?: boolean) => string;
   updateNodeText: (nodeId: string, text: string) => void;
+  updateNodeNote: (nodeId: string, noteMarkdown: string) => void;
   updateNodeStyle: (nodeId: string, style: Partial<NodeStyle>) => void;
   deleteNode: (nodeId: string) => void;
   toggleCollapse: (nodeId: string) => void;
@@ -309,6 +310,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (draft.nodes[nodeId].parentId === null && !draft.nodes[nodeId].isFloating) {
           draft.meta.title = text.trim() || draft.meta.title;
         }
+      }
+    });
+  },
+
+  updateNodeNote: (nodeId, noteMarkdown) => {
+    const current = get().doc?.nodes[nodeId];
+    if (!current || (current.noteMarkdown ?? '') === noteMarkdown) return;
+    get().mutateDoc((draft) => {
+      if (draft.nodes[nodeId]) {
+        draft.nodes[nodeId].noteMarkdown = noteMarkdown || undefined;
       }
     });
   },
