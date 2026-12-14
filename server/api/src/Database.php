@@ -1,0 +1,324 @@
+<?php
+declare(strict_types=1);
+
+namespace MindAtelier;
+
+use PDO;
+
+final class Database
+{
+    private static ?PDO $pdo = null;
+
+    public static function pdo(): PDO
+    {
+        if (self::$pdo instanceof PDO) {
+            return self::$pdo;
+        }
+
+        Config::ensureDataDirectories();
+        $dsn = 'sqlite:' . Config::dbFile();
+        $pdo = new PDO($dsn, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]);
+
+        $pdo->exec('PRAGMA journal_mode = WAL;');
+        $pdo->exec('PRAGMA synchronous = NORMAL;');
+        $pdo->exec('PRAGMA busy_timeout = 5000;');
+        $pdo->exec('PRAGMA foreign_keys = ON;');
+
+        self::$pdo = $pdo;
+        return $pdo;
+    }
+
+    public static function migrate(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    avatar_color TEXT NOT NULL,
+    preferences_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    parent_id TEXT,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS tags (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS maps (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    folder_id TEXT,
+    title TEXT NOT NULL,
+    document_json TEXT NOT NULL,
+    plain_text TEXT NOT NULL DEFAULT '',
+    thumbnail_svg TEXT,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_maps_owner_updated ON maps(owner_id, deleted_at, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_maps_folder ON maps(owner_id, folder_id);
+
+CREATE TABLE IF NOT EXISTS map_tags (
+    map_id TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    PRIMARY KEY (map_id, tag_id),
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE,
+    FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+SQL);
+
+        // Optional FTS5 virtual table for ultra-fast full-text search
+        try {
+            $pdo->exec('CREATE VIRTUAL TABLE IF NOT EXISTS maps_fts USING fts5(map_id UNINDEXED, title, content);');
+        } catch (\Throwable) {
+            // Environments compiled without FTS5 automatically fall back to LIKE queries
+        }
+    }
+
+    public static function syncFts(PDO $pdo, string $mapId, string $title, string $plainText): void
+    {
+        try {
+            $del = $pdo->prepare('DELETE FROM maps_fts WHERE map_id = ?');
+            $del->execute([$mapId]);
+            $ins = $pdo->prepare('INSERT INTO maps_fts (map_id, title, content) VALUES (?, ?, ?)');
+            $ins->execute([$mapId, $title, $plainText]);
+        } catch (\Throwable) {
+            // Ignore when FTS5 is unavailable
+        }
+    }
+
+    public static function deleteFts(PDO $pdo, string $mapId): void
+    {
+        try {
+            $del = $pdo->prepare('DELETE FROM maps_fts WHERE map_id = ?');
+            $del->execute([$mapId]);
+        } catch (\Throwable) {
+            // Ignore
+        }
+    }
+
+    public static function uuid(): string
+    {
+        $bytes = random_bytes(16);
+        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+    }
+
+    /**
+     * @param array<string, mixed> $doc
+     */
+    public static function extractPlainText(array $doc): string
+    {
+        $chunks = [];
+        $nodes = $doc['nodes'] ?? [];
+        if (is_array($nodes)) {
+            foreach ($nodes as $node) {
+                if (is_array($node)) {
+                    if (!empty($node['text'])) {
+                        $chunks[] = (string) $node['text'];
+                    }
+                    if (!empty($node['noteMarkdown'])) {
+                        $chunks[] = (string) $node['noteMarkdown'];
+                    }
+                }
+            }
+        }
+        return trim(implode("\n", $chunks));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function createWelcomeDocument(string $title = 'MindAtelier へようこそ'): array
+    {
+        $rootId = 'node-root';
+        $b1 = 'node-b1';
+        $b1a = 'node-b1a';
+        $b1b = 'node-b1b';
+        $b1c = 'node-b1c';
+        $b2 = 'node-b2';
+        $b2a = 'node-b2a';
+        $b2b = 'node-b2b';
+        $b3 = 'node-b3';
+        $b3a = 'node-b3a';
+        $b3b = 'node-b3b';
+        $b4 = 'node-b4';
+        $b4a = 'node-b4a';
+        $b4b = 'node-b4b';
+
+        return [
+            'meta' => [
+                'title' => $title,
+                'themeId' => 'atelier-light',
+                'layoutType' => 'mindmap',
+                'canvasGrid' => 'dots',
+            ],
+            'nodes' => [
+                $rootId => [
+                    'id' => $rootId,
+                    'parentId' => null,
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => $title,
+                    'collapsed' => false,
+                    'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                ],
+                $b1 => [
+                    'id' => $b1,
+                    'parentId' => $rootId,
+                    'side' => 'right',
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => '爆速キーボード操作',
+                    'collapsed' => false,
+                    'style' => ['bold' => true],
+                ],
+                $b1a => [
+                    'id' => $b1a,
+                    'parentId' => $b1,
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => 'Tab キーで子トピックを作成',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b1b => [
+                    'id' => $b1b,
+                    'parentId' => $b1,
+                    'positionMode' => 'auto',
+                    'order' => 'a1',
+                    'text' => 'Enter キーで兄弟トピックを作成',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b1c => [
+                    'id' => $b1c,
+                    'parentId' => $b1,
+                    'positionMode' => 'auto',
+                    'order' => 'a2',
+                    'text' => '矢印キー移動 / Space で開閉',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b2 => [
+                    'id' => $b2,
+                    'parentId' => $rootId,
+                    'side' => 'right',
+                    'positionMode' => 'auto',
+                    'order' => 'a1',
+                    'text' => '自動整列 × 手動配置',
+                    'collapsed' => false,
+                    'style' => ['bold' => true],
+                ],
+                $b2a => [
+                    'id' => $b2a,
+                    'parentId' => $b2,
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => '他ノードへドラッグで親子付替',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b2b => [
+                    'id' => $b2b,
+                    'parentId' => $b2,
+                    'positionMode' => 'auto',
+                    'order' => 'a1',
+                    'text' => '空白へドラッグで自由位置に配置',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b3 => [
+                    'id' => $b3,
+                    'parentId' => $rootId,
+                    'side' => 'left',
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => 'アウトライン & コマンド',
+                    'collapsed' => false,
+                    'style' => ['bold' => true],
+                ],
+                $b3a => [
+                    'id' => $b3a,
+                    'parentId' => $b3,
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => 'Ctrl/⌘ + \\ でアウトライン同期',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b3b => [
+                    'id' => $b3b,
+                    'parentId' => $b3,
+                    'positionMode' => 'auto',
+                    'order' => 'a1',
+                    'text' => 'Ctrl/⌘ + K でコマンドパレット',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b4 => [
+                    'id' => $b4,
+                    'parentId' => $rootId,
+                    'side' => 'left',
+                    'positionMode' => 'auto',
+                    'order' => 'a1',
+                    'text' => '日本語IME完全保護',
+                    'collapsed' => false,
+                    'style' => ['bold' => true],
+                ],
+                $b4a => [
+                    'id' => $b4a,
+                    'parentId' => $b4,
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => '変換確定の Enter で誤爆しません',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+                $b4b => [
+                    'id' => $b4b,
+                    'parentId' => $b4,
+                    'positionMode' => 'auto',
+                    'order' => 'a1',
+                    'text' => 'F6 でいつでも中心トピックへ復帰',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+            ],
+        ];
+    }
+}

@@ -1,0 +1,56 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --ma-bg: #f8fafc;
+    --ma-surface: #ffffff;
+    --ma-surface-muted: #f1f5f9;
+    --ma-border: rgba(15, 23, 42, 0.09);
+    --ma-text: #0f172a;
+    --ma-text-muted: #64748b;
+    --ma-accent: #4f46e5;
+    --ma-accent-soft: rgba(79, 70, 229, 0.12);
+    --ma-glass: rgba(255, 255, 255, 0.86);
+  }
+
+  .dark {
+    --ma-bg: #0b1120;
+    --ma-surface: #111827;
+    --ma-surface-muted: #1e293b;
+    --ma-border: rgba(255, 255, 255, 0.1);
+    --ma-text: #f8fafc;
+    --ma-text-muted: #94a3b8;
+    --ma-accent: #818cf8;
+    --ma-accent-soft: rgba(129, 140, 248, 0.16);
+    --ma-glass: rgba(17, 24, 39, 0.84);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+    background-color: var(--ma-bg);
+    color: var(--ma-text);
+  }
+}
+
+.ma-glass {
+  background: var(--ma-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--ma-border);
+}
+
+.ma-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ma-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+}

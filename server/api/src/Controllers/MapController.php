@@ -1,0 +1,508 @@
+<?php
+declare(strict_types=1);
+
+namespace MindAtelier\Controllers;
+
+use MindAtelier\Database;
+use MindAtelier\Http;
+use PDO;
+
+final class MapController
+{
+    public static function index(PDO $pdo, array $user): void
+    {
+        $view = (string) ($_GET['view'] ?? 'all');
+        $folderId = isset($_GET['folderId']) && is_string($_GET['folderId']) ? $_GET['folderId'] : '';
+        $tagId = isset($_GET['tagId']) && is_string($_GET['tagId']) ? $_GET['tagId'] : '';
+        $q = trim((string) ($_GET['q'] ?? ''));
+
+        $where = ['m.owner_id = ?'];
+        $params = [$user['id']];
+
+        if ($view === 'trash') {
+            $where[] = 'm.deleted_at IS NOT NULL';
+        } else {
+            $where[] = 'm.deleted_at IS NULL';
+            if ($view === 'favorites') {
+                $where[] = 'm.is_favorite = 1';
+            }
+        }
+
+        if ($folderId !== '') {
+            if ($folderId === 'unfiled') {
+                $where[] = 'm.folder_id IS NULL';
+            } else {
+                $where[] = 'm.folder_id = ?';
+                $params[] = $folderId;
+            }
+        }
+
+        $join = '';
+        if ($tagId !== '') {
+            $join .= ' INNER JOIN map_tags mt_filter ON mt_filter.map_id = m.id AND mt_filter.tag_id = ?';
+            array_unshift($params, $tagId);
+        }
+
+        if ($q !== '') {
+            $ftsIds = self::searchMapIdsViaFts($pdo, $q);
+            if ($ftsIds !== null) {
+                if (count($ftsIds) === 0) {
+                    // Fallback LIKE check for partial CJK substrings that FTS5 unicode61 might miss
+                    $like = '%' . $q . '%';
+                    $where[] = '(m.title LIKE ? OR m.plain_text LIKE ?)';
+                    $params[] = $like;
+                    $params[] = $like;
+                } else {
+                    $placeholders = implode(',', array_fill(0, count($ftsIds), '?'));
+                    $like = '%' . $q . '%';
+                    $where[] = "(m.id IN ({$placeholders}) OR m.title LIKE ? OR m.plain_text LIKE ?)";
+                    foreach ($ftsIds as $fid) {
+                        $params[] = $fid;
+                    }
+                    $params[] = $like;
+                    $params[] = $like;
+                }
+            } else {
+                $like = '%' . $q . '%';
+                $where[] = '(m.title LIKE ? OR m.plain_text LIKE ?)';
+                $params[] = $like;
+                $params[] = $like;
+            }
+        }
+
+        $limit = $view === 'recent' ? ' LIMIT 12' : '';
+        $sql = "SELECT m.id, m.folder_id, m.title, m.thumbnail_svg, m.is_favorite, m.deleted_at, m.created_at, m.updated_at
+                FROM maps m
+                {$join}
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY m.updated_at DESC{$limit}";
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $tagMap = self::loadTagsByMap($pdo, array_column($rows, 'id'));
+
+        $maps = array_map(static function (array $r) use ($tagMap): array {
+            $id = (string) $r['id'];
+            return [
+                'id' => $id,
+                'folderId' => $r['folder_id'] !== null ? (string) $r['folder_id'] : null,
+                'title' => (string) $r['title'],
+                'thumbnailSvg' => $r['thumbnail_svg'] !== null ? (string) $r['thumbnail_svg'] : null,
+                'isFavorite' => ((int) $r['is_favorite']) === 1,
+                'deletedAt' => $r['deleted_at'] !== null ? (int) $r['deleted_at'] : null,
+                'createdAt' => (int) $r['created_at'],
+                'updatedAt' => (int) $r['updated_at'],
+                'tagIds' => $tagMap[$id] ?? [],
+            ];
+        }, $rows);
+
+        Http::json(['maps' => $maps]);
+    }
+
+    public static function create(PDO $pdo, array $user): void
+    {
+        $body = Http::body();
+        $title = trim((string) ($body['title'] ?? '無題のプロジェクト'));
+        if ($title === '') {
+            $title = '無題のプロジェクト';
+        }
+        $folderId = isset($body['folderId']) && is_string($body['folderId']) && $body['folderId'] !== ''
+            ? $body['folderId']
+            : null;
+
+        if ($folderId !== null) {
+            $chk = $pdo->prepare('SELECT id FROM folders WHERE id = ? AND owner_id = ?');
+            $chk->execute([$folderId, $user['id']]);
+            if (!$chk->fetch()) {
+                $folderId = null;
+            }
+        }
+
+        $doc = isset($body['document']) && is_array($body['document'])
+            ? $body['document']
+            : self::createStarterDoc($title, (string) ($body['template'] ?? 'blank'));
+
+        if (!isset($doc['meta']) || !is_array($doc['meta'])) {
+            $doc['meta'] = [];
+        }
+        $doc['meta']['title'] = $title;
+
+        $id = Database::uuid();
+        $now = time();
+        $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $plainText = Database::extractPlainText($doc);
+
+        $pdo->prepare(
+            'INSERT INTO maps (id, owner_id, folder_id, title, document_json, plain_text, thumbnail_svg, is_favorite, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?)'
+        )->execute([$id, $user['id'], $folderId, $title, $docJson, $plainText, $now, $now]);
+
+        Database::syncFts($pdo, $id, $title, $plainText);
+
+        $tagIds = [];
+        if (!empty($body['tagIds']) && is_array($body['tagIds'])) {
+            $tagIds = self::syncMapTags($pdo, $user['id'], $id, $body['tagIds']);
+        }
+
+        Http::json([
+            'map' => [
+                'id' => $id,
+                'folderId' => $folderId,
+                'title' => $title,
+                'document' => $doc,
+                'thumbnailSvg' => null,
+                'isFavorite' => false,
+                'deletedAt' => null,
+                'createdAt' => $now,
+                'updatedAt' => $now,
+                'tagIds' => $tagIds,
+            ],
+        ], 201);
+    }
+
+    public static function show(PDO $pdo, array $user, string $mapId): void
+    {
+        $row = self::findOwnedMap($pdo, $user['id'], $mapId);
+        $doc = json_decode((string) $row['document_json'], true);
+        if (!is_array($doc)) {
+            $doc = self::createStarterDoc((string) $row['title'], 'blank');
+        }
+        $tagMap = self::loadTagsByMap($pdo, [$mapId]);
+
+        Http::json([
+            'map' => [
+                'id' => (string) $row['id'],
+                'folderId' => $row['folder_id'] !== null ? (string) $row['folder_id'] : null,
+                'title' => (string) $row['title'],
+                'document' => $doc,
+                'thumbnailSvg' => $row['thumbnail_svg'] !== null ? (string) $row['thumbnail_svg'] : null,
+                'isFavorite' => ((int) $row['is_favorite']) === 1,
+                'deletedAt' => $row['deleted_at'] !== null ? (int) $row['deleted_at'] : null,
+                'createdAt' => (int) $row['created_at'],
+                'updatedAt' => (int) $row['updated_at'],
+                'tagIds' => $tagMap[$mapId] ?? [],
+            ],
+        ]);
+    }
+
+    public static function update(PDO $pdo, array $user, string $mapId): void
+    {
+        $existing = self::findOwnedMap($pdo, $user['id'], $mapId);
+        $body = Http::body();
+
+        $title = array_key_exists('title', $body)
+            ? trim((string) $body['title'])
+            : (string) $existing['title'];
+        if ($title === '') {
+            $title = '無題のプロジェクト';
+        }
+
+        $folderId = array_key_exists('folderId', $body)
+            ? (is_string($body['folderId']) && $body['folderId'] !== '' ? $body['folderId'] : null)
+            : ($existing['folder_id'] !== null ? (string) $existing['folder_id'] : null);
+
+        if ($folderId !== null) {
+            $chk = $pdo->prepare('SELECT id FROM folders WHERE id = ? AND owner_id = ?');
+            $chk->execute([$folderId, $user['id']]);
+            if (!$chk->fetch()) {
+                $folderId = null;
+            }
+        }
+
+        $isFavorite = array_key_exists('isFavorite', $body)
+            ? (!empty($body['isFavorite']) ? 1 : 0)
+            : (int) $existing['is_favorite'];
+
+        $thumbnailSvg = array_key_exists('thumbnailSvg', $body)
+            ? (is_string($body['thumbnailSvg']) ? $body['thumbnailSvg'] : null)
+            : ($existing['thumbnail_svg'] !== null ? (string) $existing['thumbnail_svg'] : null);
+
+        $docJson = (string) $existing['document_json'];
+        $plainText = (string) $existing['plain_text'];
+
+        if (isset($body['document']) && is_array($body['document'])) {
+            $doc = $body['document'];
+            if (!isset($doc['meta']) || !is_array($doc['meta'])) {
+                $doc['meta'] = [];
+            }
+            if (!array_key_exists('title', $body) && !empty($doc['meta']['title'])) {
+                $title = trim((string) $doc['meta']['title']) ?: $title;
+            } else {
+                $doc['meta']['title'] = $title;
+            }
+            $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $plainText = Database::extractPlainText($doc);
+        }
+
+        $now = time();
+        $pdo->prepare(
+            'UPDATE maps
+             SET folder_id = ?, title = ?, document_json = ?, plain_text = ?, thumbnail_svg = ?, is_favorite = ?, updated_at = ?
+             WHERE id = ? AND owner_id = ?'
+        )->execute([$folderId, $title, $docJson, $plainText, $thumbnailSvg, $isFavorite, $now, $mapId, $user['id']]);
+
+        Database::syncFts($pdo, $mapId, $title, $plainText);
+
+        $tagIds = null;
+        if (array_key_exists('tagIds', $body) && is_array($body['tagIds'])) {
+            $tagIds = self::syncMapTags($pdo, $user['id'], $mapId, $body['tagIds']);
+        } else {
+            $tagMap = self::loadTagsByMap($pdo, [$mapId]);
+            $tagIds = $tagMap[$mapId] ?? [];
+        }
+
+        Http::json([
+            'map' => [
+                'id' => $mapId,
+                'folderId' => $folderId,
+                'title' => $title,
+                'thumbnailSvg' => $thumbnailSvg,
+                'isFavorite' => $isFavorite === 1,
+                'deletedAt' => $existing['deleted_at'] !== null ? (int) $existing['deleted_at'] : null,
+                'createdAt' => (int) $existing['created_at'],
+                'updatedAt' => $now,
+                'tagIds' => $tagIds,
+            ],
+        ]);
+    }
+
+    public static function duplicate(PDO $pdo, array $user, string $mapId): void
+    {
+        $existing = self::findOwnedMap($pdo, $user['id'], $mapId);
+        $newId = Database::uuid();
+        $now = time();
+        $newTitle = (string) $existing['title'] . ' (コピー)';
+
+        $doc = json_decode((string) $existing['document_json'], true);
+        if (is_array($doc)) {
+            $doc['meta']['title'] = $newTitle;
+            $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        } else {
+            $docJson = (string) $existing['document_json'];
+        }
+
+        $pdo->prepare(
+            'INSERT INTO maps (id, owner_id, folder_id, title, document_json, plain_text, thumbnail_svg, is_favorite, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)'
+        )->execute([
+            $newId,
+            $user['id'],
+            $existing['folder_id'],
+            $newTitle,
+            $docJson,
+            $existing['plain_text'],
+            $existing['thumbnail_svg'],
+            $now,
+            $now,
+        ]);
+
+        Database::syncFts($pdo, $newId, $newTitle, (string) $existing['plain_text']);
+
+        $tagMap = self::loadTagsByMap($pdo, [$mapId]);
+        $tagIds = self::syncMapTags($pdo, $user['id'], $newId, $tagMap[$mapId] ?? []);
+
+        Http::json([
+            'map' => [
+                'id' => $newId,
+                'folderId' => $existing['folder_id'] !== null ? (string) $existing['folder_id'] : null,
+                'title' => $newTitle,
+                'thumbnailSvg' => $existing['thumbnail_svg'] !== null ? (string) $existing['thumbnail_svg'] : null,
+                'isFavorite' => false,
+                'deletedAt' => null,
+                'createdAt' => $now,
+                'updatedAt' => $now,
+                'tagIds' => $tagIds,
+            ],
+        ], 201);
+    }
+
+    public static function delete(PDO $pdo, array $user, string $mapId): void
+    {
+        self::findOwnedMap($pdo, $user['id'], $mapId);
+        $permanent = ($_GET['permanent'] ?? '') === '1';
+
+        if ($permanent) {
+            $pdo->prepare('DELETE FROM maps WHERE id = ? AND owner_id = ?')->execute([$mapId, $user['id']]);
+            Database::deleteFts($pdo, $mapId);
+            Http::json(['ok' => true, 'permanent' => true]);
+        }
+
+        $now = time();
+        $pdo->prepare('UPDATE maps SET deleted_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?')
+            ->execute([$now, $now, $mapId, $user['id']]);
+
+        Http::json(['ok' => true, 'deletedAt' => $now]);
+    }
+
+    public static function restore(PDO $pdo, array $user, string $mapId): void
+    {
+        self::findOwnedMap($pdo, $user['id'], $mapId);
+        $now = time();
+        $pdo->prepare('UPDATE maps SET deleted_at = NULL, updated_at = ? WHERE id = ? AND owner_id = ?')
+            ->execute([$now, $mapId, $user['id']]);
+
+        Http::json(['ok' => true]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function findOwnedMap(PDO $pdo, string $userId, string $mapId): array
+    {
+        $stmt = $pdo->prepare('SELECT * FROM maps WHERE id = ? AND owner_id = ?');
+        $stmt->execute([$mapId, $userId]);
+        $row = $stmt->fetch();
+        if (!is_array($row)) {
+            Http::error('プロジェクトが見つかりません。', 404);
+        }
+        return $row;
+    }
+
+    /**
+     * @param array<int, mixed> $mapIds
+     * @return array<string, array<int, string>>
+     */
+    private static function loadTagsByMap(PDO $pdo, array $mapIds): array
+    {
+        if (count($mapIds) === 0) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($mapIds), '?'));
+        $stmt = $pdo->prepare("SELECT map_id, tag_id FROM map_tags WHERE map_id IN ({$placeholders})");
+        $stmt->execute($mapIds);
+        $out = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $mid = (string) $row['map_id'];
+            $out[$mid][] = (string) $row['tag_id'];
+        }
+        return $out;
+    }
+
+    /**
+     * @param array<int, mixed> $tagIds
+     * @return array<int, string>
+     */
+    private static function syncMapTags(PDO $pdo, string $userId, string $mapId, array $tagIds): array
+    {
+        $pdo->prepare('DELETE FROM map_tags WHERE map_id = ?')->execute([$mapId]);
+        $cleanIds = array_values(array_unique(array_filter($tagIds, 'is_string')));
+        if (count($cleanIds) === 0) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($cleanIds), '?'));
+        $chk = $pdo->prepare("SELECT id FROM tags WHERE owner_id = ? AND id IN ({$placeholders})");
+        $chk->execute(array_merge([$userId], $cleanIds));
+        $validIds = array_map(static fn ($r): string => (string) $r['id'], $chk->fetchAll());
+
+        $ins = $pdo->prepare('INSERT OR IGNORE INTO map_tags (map_id, tag_id) VALUES (?, ?)');
+        foreach ($validIds as $tid) {
+            $ins->execute([$mapId, $tid]);
+        }
+        return $validIds;
+    }
+
+    /**
+     * @return array<int, string>|null
+     */
+    private static function searchMapIdsViaFts(PDO $pdo, string $q): ?array
+    {
+        try {
+            $escaped = '"' . str_replace('"', '""', $q) . '"';
+            $stmt = $pdo->prepare('SELECT map_id FROM maps_fts WHERE maps_fts MATCH ? LIMIT 200');
+            $stmt->execute([$escaped]);
+            return array_map(static fn ($r): string => (string) $r['map_id'], $stmt->fetchAll());
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function createStarterDoc(string $title, string $template): array
+    {
+        if ($template === 'brainstorm') {
+            return [
+                'meta' => [
+                    'title' => $title,
+                    'themeId' => 'atelier-light',
+                    'layoutType' => 'mindmap',
+                    'canvasGrid' => 'dots',
+                ],
+                'nodes' => [
+                    'node-root' => [
+                        'id' => 'node-root',
+                        'parentId' => null,
+                        'positionMode' => 'auto',
+                        'order' => 'a0',
+                        'text' => $title,
+                        'collapsed' => false,
+                        'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                    ],
+                    'n-1' => ['id' => 'n-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => '目的・ゴール', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'n-2' => ['id' => 'n-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'アイデア候補', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'n-3' => ['id' => 'n-3', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a0', 'text' => '課題・リスク', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'n-4' => ['id' => 'n-4', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a1', 'text' => '次のアクション', 'collapsed' => false, 'style' => ['bold' => true]],
+                ],
+            ];
+        }
+
+        if ($template === 'meeting') {
+            return [
+                'meta' => [
+                    'title' => $title,
+                    'themeId' => 'atelier-light',
+                    'layoutType' => 'mindmap',
+                    'canvasGrid' => 'dots',
+                ],
+                'nodes' => [
+                    'node-root' => [
+                        'id' => 'node-root',
+                        'parentId' => null,
+                        'positionMode' => 'auto',
+                        'order' => 'a0',
+                        'text' => $title,
+                        'collapsed' => false,
+                        'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                    ],
+                    'm-1' => ['id' => 'm-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'アジェンダ', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'm-2' => ['id' => 'm-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => '決定事項', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'm-3' => ['id' => 'm-3', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a0', 'text' => '共有メモ', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'm-4' => ['id' => 'm-4', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'TODO・担当', 'collapsed' => false, 'style' => ['bold' => true]],
+                ],
+            ];
+        }
+
+        return [
+            'meta' => [
+                'title' => $title,
+                'themeId' => 'atelier-light',
+                'layoutType' => 'mindmap',
+                'canvasGrid' => 'dots',
+            ],
+            'nodes' => [
+                'node-root' => [
+                    'id' => 'node-root',
+                    'parentId' => null,
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => $title,
+                    'collapsed' => false,
+                    'style' => ['bold' => true, 'fontSize' => 18, 'shape' => 'pill'],
+                ],
+                'node-1' => [
+                    'id' => 'node-1',
+                    'parentId' => 'node-root',
+                    'side' => 'right',
+                    'positionMode' => 'auto',
+                    'order' => 'a0',
+                    'text' => 'メイントピック',
+                    'collapsed' => false,
+                    'style' => [],
+                ],
+            ],
+        ];
+    }
+}

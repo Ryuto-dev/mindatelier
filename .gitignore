@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Build & Release artifacts
+releases/
+server/assets/*
+!server/assets/.gitkeep
+
+# Local runtime data & secrets
+server/data/app.sqlite*
+server/data/config.php
+server/data/uploads/*
+server/data/sessions/*
+!server/data/.htaccess
+!server/data/.gitkeep
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
