@@ -8,8 +8,8 @@ export interface MeasuredSize {
 
 export interface LayoutNode {
   id: string;
-  x: number; // center x in world coordinates
-  y: number; // center y in world coordinates
+  x: number;
+  y: number;
   width: number;
   height: number;
   depth: number;
@@ -37,10 +37,42 @@ export interface LayoutJunction {
   side: 'left' | 'right' | 'down';
 }
 
+export interface LayoutBoundary {
+  id: string;
+  rootNodeId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+  shape: 'rounded' | 'cloud';
+  label?: string;
+}
+
+export interface LayoutConnection {
+  id: string;
+  fromId: string;
+  toId: string;
+  d: string;
+  midX: number;
+  midY: number;
+  color: string;
+  dashed: boolean;
+  label?: string;
+}
+
+export interface TaskRollup {
+  done: number;
+  total: number;
+}
+
 export interface LayoutResult {
   nodes: Map<string, LayoutNode>;
   edges: LayoutEdge[];
   junctions: LayoutJunction[];
+  boundaries: LayoutBoundary[];
+  connections: LayoutConnection[];
+  taskRollups: Map<string, TaskRollup>;
   childrenMap: Map<string, MindNode[]>;
   rootId: string | null;
   floatingRoots: MindNode[];
@@ -57,8 +89,24 @@ function estimateSize(node: MindNode, isRoot: boolean): MeasuredSize {
   const lines = (node.text || ' ').split('\n');
   const maxChars = Math.max(3, ...lines.map((l) => l.length));
   const fontSize = node.style.fontSize ?? (isRoot ? 19 : 14);
-  const estWidth = Math.min(340, Math.max(isRoot ? 132 : 76, maxChars * (fontSize * 0.85) + 26));
-  const estHeight = Math.max(isRoot ? 40 : 28, lines.length * (fontSize * 1.45) + 12);
+  const iconExtra = (node.icons?.length ?? 0) * 18;
+  const taskExtra = node.task ? 22 : 0;
+  const portalExtra = node.portalLink ? 24 : 0;
+  const hasImages = (node.attachments ?? []).some((a) => a.isImage);
+  const hasDocs = (node.attachments ?? []).some((a) => !a.isImage);
+
+  const estWidth = Math.min(
+    360,
+    Math.max(
+      isRoot ? 132 : 76,
+      maxChars * (fontSize * 0.85) + 28 + iconExtra + taskExtra + portalExtra,
+      hasImages ? 156 : 0
+    )
+  );
+  const estHeight =
+    Math.max(isRoot ? 40 : 28, lines.length * (fontSize * 1.45) + 12) +
+    (hasImages ? 88 : 0) +
+    (hasDocs ? 26 : 0);
   return { width: estWidth, height: estHeight };
 }
 
@@ -160,18 +208,49 @@ export function computeLayout(
   const layoutNodes = new Map<string, LayoutNode>();
   const edges: LayoutEdge[] = [];
   const junctions: LayoutJunction[] = [];
+  const boundaries: LayoutBoundary[] = [];
+  const connections: LayoutConnection[] = [];
+  const taskRollups = new Map<string, TaskRollup>();
 
   if (!rootId) {
     return {
       nodes: layoutNodes,
       edges,
       junctions,
+      boundaries,
+      connections,
+      taskRollups,
       childrenMap,
       rootId: null,
       floatingRoots: [],
       bounds: { minX: -200, minY: -200, maxX: 200, maxY: 200 },
     };
   }
+
+  // Bottom-up task rollup computation (across full hierarchy)
+  const rollupVisited = new Set<string>();
+  const computeTaskRollup = (nodeId: string): TaskRollup => {
+    if (rollupVisited.has(nodeId)) return { done: 0, total: 0 };
+    rollupVisited.add(nodeId);
+    const kids = childrenMap.get(nodeId) ?? [];
+    let done = 0;
+    let total = 0;
+    for (const k of kids) {
+      if (k.task) {
+        total += 1;
+        if (k.task.checked) done += 1;
+      }
+      const sub = computeTaskRollup(k.id);
+      done += sub.done;
+      total += sub.total;
+    }
+    if (total > 0) {
+      taskRollups.set(nodeId, { done, total });
+    }
+    return { done, total };
+  };
+  computeTaskRollup(rootId);
+  floatingRoots.forEach((f) => computeTaskRollup(f.id));
 
   const getSize = (node: MindNode, isRoot: boolean): MeasuredSize => {
     return measuredSizes.get(node.id) ?? estimateSize(node, isRoot);
@@ -351,7 +430,6 @@ export function computeLayout(
     });
   };
 
-  // Layout Primary Root
   const root = doc.nodes[rootId];
   const rootSize = getSize(root, true);
   const layoutType = doc.meta.layoutType ?? 'mindmap';
@@ -422,7 +500,6 @@ export function computeLayout(
     }
   }
 
-  // Layout Floating Topics
   floatingRoots.forEach((fRoot, idx) => {
     const fx = fRoot.x ?? 260;
     const fy = fRoot.y ?? -180 + idx * 90;
@@ -430,7 +507,7 @@ export function computeLayout(
     placeHorizontalSubtree(fRoot, fx, fy, 'right', 0, color, true, 0, 0);
   });
 
-  // Build organic Bezier edges + hollow circular junction rings
+  // Edges & hollow circular junction rings
   for (const [parentId, kids] of childrenMap.entries()) {
     const parentLayout = layoutNodes.get(parentId);
     const parentNode = doc.nodes[parentId];
@@ -484,7 +561,6 @@ export function computeLayout(
       continue;
     }
 
-    // Horizontal MindMap / Tree edges
     if (isPrimaryRoot) {
       if (parentNode.collapsed) {
         junctions.push({
@@ -511,7 +587,6 @@ export function computeLayout(
         const y2 = childLayout.y;
         const dx = Math.abs(x2 - x1);
 
-        // Sweeping organic tree curve from root to L1 branch
         const cx1 = x1 + dir * Math.max(18, dx * 0.25);
         const cy1 = y2;
         const cx2 = x2 - dir * Math.max(20, dx * 0.48);
@@ -527,7 +602,6 @@ export function computeLayout(
         });
       }
     } else {
-      // Depth >= 1 or floating root: emit horizontal stem + hollow circular junction ring!
       const dir = parentLayout.side === 'left' ? -1 : 1;
       const stemStartX = parentLayout.x + dir * (parentLayout.width / 2 + 2);
       const jx = parentLayout.x + dir * (parentLayout.width / 2 + 18);
@@ -587,6 +661,85 @@ export function computeLayout(
     }
   }
 
+  // Subtree Boundaries
+  for (const b of Object.values(doc.boundaries ?? {})) {
+    const rootLn = layoutNodes.get(b.rootNodeId);
+    if (!rootLn) continue;
+    const subtreeIds: string[] = [];
+    const walkVis = (id: string) => {
+      if (!layoutNodes.has(id)) return;
+      subtreeIds.push(id);
+      const n = doc.nodes[id];
+      if (n && !n.collapsed) {
+        (childrenMap.get(id) ?? []).forEach((c) => walkVis(c.id));
+      }
+    };
+    walkVis(b.rootNodeId);
+
+    let bMinX = Infinity;
+    let bMinY = Infinity;
+    let bMaxX = -Infinity;
+    let bMaxY = -Infinity;
+    for (const sid of subtreeIds) {
+      const ln = layoutNodes.get(sid)!;
+      bMinX = Math.min(bMinX, ln.x - ln.width / 2);
+      bMinY = Math.min(bMinY, ln.y - ln.height / 2);
+      bMaxX = Math.max(bMaxX, ln.x + ln.width / 2);
+      bMaxY = Math.max(bMaxY, ln.y + ln.height / 2);
+    }
+    const padX = 22;
+    const padY = 16;
+    boundaries.push({
+      id: b.id,
+      rootNodeId: b.rootNodeId,
+      x: bMinX - padX,
+      y: bMinY - padY,
+      width: bMaxX - bMinX + padX * 2,
+      height: bMaxY - bMinY + padY * 2,
+      color: b.color || '#6366f1',
+      shape: b.shape || 'rounded',
+      label: b.label,
+    });
+  }
+
+  // Cross-Branch Connections
+  for (const conn of Object.values(doc.connections ?? {})) {
+    const a = layoutNodes.get(conn.fromId);
+    const b = layoutNodes.get(conn.toId);
+    if (!a || !b) continue;
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    // Perpendicular curve bow
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    const bow = Math.min(80, Math.max(32, dist * 0.22));
+    const ctrlX = (a.x + b.x) / 2 + nx * bow;
+    const ctrlY = (a.y + b.y) / 2 + ny * bow;
+
+    // Offset start & end slightly toward node boundary
+    const startX = a.x + (dx / dist) * Math.min(a.width * 0.35, 28);
+    const startY = a.y + (dy / dist) * Math.min(a.height * 0.45, 16);
+    const endX = b.x - (dx / dist) * Math.min(b.width * 0.45, 34);
+    const endY = b.y - (dy / dist) * Math.min(b.height * 0.55, 18);
+
+    const midX = 0.25 * startX + 0.5 * ctrlX + 0.25 * endX;
+    const midY = 0.25 * startY + 0.5 * ctrlY + 0.25 * endY;
+
+    connections.push({
+      id: conn.id,
+      fromId: conn.fromId,
+      toId: conn.toId,
+      d: `M ${startX.toFixed(1)} ${startY.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${endX.toFixed(1)} ${endY.toFixed(1)}`,
+      midX,
+      midY,
+      color: conn.color || '#6366f1',
+      dashed: conn.dashed ?? true,
+      label: conn.label,
+    });
+  }
+
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -596,6 +749,12 @@ export function computeLayout(
     minY = Math.min(minY, ln.y - ln.height / 2);
     maxX = Math.max(maxX, ln.x + ln.width / 2);
     maxY = Math.max(maxY, ln.y + ln.height / 2);
+  }
+  for (const b of boundaries) {
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
   }
   if (!Number.isFinite(minX)) {
     minX = -200;
@@ -608,6 +767,9 @@ export function computeLayout(
     nodes: layoutNodes,
     edges,
     junctions,
+    boundaries,
+    connections,
+    taskRollups,
     childrenMap,
     rootId,
     floatingRoots,

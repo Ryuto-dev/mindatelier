@@ -98,6 +98,47 @@ CREATE TABLE IF NOT EXISTS settings (
     value_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    map_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    uploader_id TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    orig_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    is_image INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (map_id) REFERENCES maps(id) ON DELETE CASCADE,
+    FOREIGN KEY (uploader_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_attachments_map ON attachments(map_id);
+
+CREATE TABLE IF NOT EXISTS map_links (
+    source_map_id TEXT NOT NULL,
+    source_node_id TEXT NOT NULL,
+    target_map_id TEXT NOT NULL,
+    PRIMARY KEY (source_map_id, source_node_id),
+    FOREIGN KEY (source_map_id) REFERENCES maps(id) ON DELETE CASCADE,
+    FOREIGN KEY (target_map_id) REFERENCES maps(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_links_target ON map_links(target_map_id);
+
+CREATE TABLE IF NOT EXISTS templates (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'personal',
+    category TEXT NOT NULL DEFAULT 'カスタム',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    document_json TEXT NOT NULL,
+    thumbnail_svg TEXT,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+);
 SQL);
 
         // Optional FTS5 virtual table for ultra-fast full-text search
@@ -127,6 +168,46 @@ SQL);
             $del->execute([$mapId]);
         } catch (\Throwable) {
             // Ignore
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $doc
+     */
+    public static function syncMapLinks(PDO $pdo, string $ownerId, string $sourceMapId, array $doc): void
+    {
+        $pdo->prepare('DELETE FROM map_links WHERE source_map_id = ?')->execute([$sourceMapId]);
+        $nodes = $doc['nodes'] ?? [];
+        if (!is_array($nodes)) {
+            return;
+        }
+
+        $targets = [];
+        foreach ($nodes as $nodeId => $node) {
+            if (!is_array($node) || empty($node['portalLink']) || !is_array($node['portalLink'])) {
+                continue;
+            }
+            $targetMapId = $node['portalLink']['targetMapId'] ?? '';
+            if (is_string($targetMapId) && $targetMapId !== '' && $targetMapId !== $sourceMapId) {
+                $targets[(string) $nodeId] = $targetMapId;
+            }
+        }
+
+        if (count($targets) === 0) {
+            return;
+        }
+
+        $uniqueTargets = array_values(array_unique(array_values($targets)));
+        $placeholders = implode(',', array_fill(0, count($uniqueTargets), '?'));
+        $chk = $pdo->prepare("SELECT id FROM maps WHERE owner_id = ? AND id IN ({$placeholders})");
+        $chk->execute(array_merge([$ownerId], $uniqueTargets));
+        $validMapIds = array_flip(array_map(static fn ($r): string => (string) $r['id'], $chk->fetchAll()));
+
+        $ins = $pdo->prepare('INSERT OR REPLACE INTO map_links (source_map_id, source_node_id, target_map_id) VALUES (?, ?, ?)');
+        foreach ($targets as $nodeId => $targetMapId) {
+            if (isset($validMapIds[$targetMapId])) {
+                $ins->execute([$sourceMapId, $nodeId, $targetMapId]);
+            }
         }
     }
 

@@ -68,3 +68,26 @@
   background: rgba(148, 163, 184, 0.45);
   border-radius: 9999px;
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #mindatelier-print-root,
+  #mindatelier-print-root * {
+    visibility: visible !important;
+  }
+  #mindatelier-print-root {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

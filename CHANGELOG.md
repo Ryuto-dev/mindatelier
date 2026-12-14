@@ -5,6 +5,24 @@ All notable changes to **MindAtelier** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-14
+
+### Added
+- **Interactive Tutorial (`TutorialOverlay`)**: Live 5-step guided tour on first launch (re-launchable anytime via menu or `Ctrl/⌘ + K`) that auto-advances on real canvas actions (`select`, `Tab`, `Enter`, collapse ring, `⌘K`).
+- **Rich Nodes**:
+  - Icons & Emojis picker + inline `:emoji:` shortcodes (`:fire:`, `:star:`, `:bulb:`, `:check:`, etc.).
+  - Task checkboxes with due dates and automatic descendant progress rollup ring (`done/total`) on parent nodes.
+  - Real PHP multipart attachment upload (`AttachmentController` with `finfo` MIME validation, 10MB limit, `.php`/`.svg`/`.html` execution block, authenticated streaming, node thumbnails, Lightbox preview, drag-and-drop onto nodes, and clipboard image paste).
+  - Cross-branch Bezier connections (`doc.connections`) with arrowheads and inline label/color/dash editor.
+  - Subtree visual boundaries (`doc.boundaries`) with customizable color, label, and rounded/dashed styles.
+  - Inter-map portal links (`node.portalLink`) with SQLite `map_links` index and backlinks popover (`GET /api/maps/{id}/backlinks`).
+- **Custom Templates**: Built-in `WBS`, `KPT振り返り`, `SWOT分析` templates plus `TemplateController` for saving and launching custom templates from any map.
+- **Export, Import & Print Engine**:
+  - Export: PNG (2x HiDPI), SVG vector, Mermaid (`mindmap`), Markdown (with tasks & notes), `.matelier.json`, and portable `.matelier.zip` (with attachments via `fflate`).
+  - Import: `.matelier.zip`, `.matelier.json`, Markdown indent lists, FreeMind (`.mm`), and XMind (`.xmind`).
+  - Print Preview modal supporting 1-page Auto-Fit Map and Outline Minutes printing via `@media print`.
+- **PWA Offline Cache**: IndexedDB local caching (`offlineCache.ts`) with automatic resync when returning online.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

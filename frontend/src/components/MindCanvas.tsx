@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Plus } from 'lucide-react';
+import {
+  Check,
+  ExternalLink,
+  FileText,
+  Paperclip,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { api } from '../api/client';
 import {
   computeLayout,
   findSpatialNeighbor,
@@ -13,6 +22,7 @@ import { FloatingToolbar } from './FloatingToolbar';
 
 interface MindCanvasProps {
   wheelMode: 'trackpad' | 'mouse';
+  onOpenPortalMap?: (mapId: string) => void;
   onLayoutReady?: (controls: {
     fitView: () => void;
     centerRoot: () => void;
@@ -38,13 +48,23 @@ interface DragNodeState {
   shiftKey: boolean;
 }
 
-export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady }) => {
+const CONN_COLORS = ['#6366f1', '#2563eb', '#059669', '#d97706', '#e11d48', '#64748b'];
+
+export const MindCanvas: React.FC<MindCanvasProps> = ({
+  wheelMode,
+  onOpenPortalMap,
+  onLayoutReady,
+}) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [viewportRect, setViewportRect] = useState<DOMRect>(() => new DOMRect(0, 0, 1200, 800));
   const [measuredSizes, setMeasuredSizes] = useState<Map<string, MeasuredSize>>(() => new Map());
+  const [dropFileNodeId, setDropFileNodeId] = useState<string | null>(null);
 
+  const mapId = useEditorStore((s) => s.mapId);
   const doc = useEditorStore((s) => s.doc);
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
+  const selectedConnectionId = useEditorStore((s) => s.selectedConnectionId);
+  const connectingFromId = useEditorStore((s) => s.connectingFromId);
   const editingNodeId = useEditorStore((s) => s.editingNodeId);
   const initialEditText = useEditorStore((s) => s.initialEditText);
   const focusMode = useEditorStore((s) => s.focusMode);
@@ -52,6 +72,11 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   const camera = useEditorStore((s) => s.camera);
 
   const selectNode = useEditorStore((s) => s.selectNode);
+  const selectConnection = useEditorStore((s) => s.selectConnection);
+  const completeConnection = useEditorStore((s) => s.completeConnection);
+  const cancelConnecting = useEditorStore((s) => s.cancelConnecting);
+  const updateConnection = useEditorStore((s) => s.updateConnection);
+  const deleteConnection = useEditorStore((s) => s.deleteConnection);
   const startEditing = useEditorStore((s) => s.startEditing);
   const stopEditing = useEditorStore((s) => s.stopEditing);
   const setCamera = useEditorStore((s) => s.setCamera);
@@ -60,6 +85,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   const addFloatingTopic = useEditorStore((s) => s.addFloatingTopic);
   const updateNodeText = useEditorStore((s) => s.updateNodeText);
   const updateNodeStyle = useEditorStore((s) => s.updateNodeStyle);
+  const toggleTaskChecked = useEditorStore((s) => s.toggleTaskChecked);
+  const addAttachment = useEditorStore((s) => s.addAttachment);
+  const removeAttachment = useEditorStore((s) => s.removeAttachment);
+  const setLightboxUrl = useEditorStore((s) => s.setLightboxUrl);
   const deleteNode = useEditorStore((s) => s.deleteNode);
   const toggleCollapse = useEditorStore((s) => s.toggleCollapse);
   const reparentNode = useEditorStore((s) => s.reparentNode);
@@ -99,6 +128,9 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
         nodes: new Map(),
         edges: [],
         junctions: [],
+        boundaries: [],
+        connections: [],
+        taskRollups: new Map(),
         childrenMap: new Map(),
         rootId: null,
         floatingRoots: [],
@@ -211,6 +243,44 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     [editingNodeId, editDraft, updateNodeText, stopEditing]
   );
 
+  const handleUploadFilesForNode = useCallback(
+    async (nodeId: string, files: FileList | File[]) => {
+      if (!mapId) return;
+      for (const file of Array.from(files)) {
+        try {
+          const res = await api.uploadAttachment(mapId, nodeId, file);
+          addAttachment(nodeId, res.attachment);
+        } catch (err) {
+          window.alert(err instanceof Error ? err.message : 'アップロードに失敗しました。');
+        }
+      }
+    },
+    [mapId, addAttachment]
+  );
+
+  // Clipboard image paste onto selected node
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const state = useEditorStore.getState();
+      if (!state.selectedNodeId || state.editingNodeId || !state.mapId) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const files: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) files.push(f);
+        }
+      }
+      if (files.length > 0) {
+        e.preventDefault();
+        void handleUploadFilesForNode(state.selectedNodeId, files);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handleUploadFilesForNode]);
+
   // Node size measurement observer
   const nodeMeasureRef = useCallback(
     (nodeId: string) => (el: HTMLDivElement | null) => {
@@ -231,11 +301,16 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     []
   );
 
-  // Global keyboard shortcuts (when NOT typing in input/textarea)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         spacePressedRef.current = true;
+      }
+      if (e.key === 'Escape' && useEditorStore.getState().connectingFromId) {
+        e.preventDefault();
+        cancelConnecting();
+        return;
       }
       if (isGlobalImeComposing(e)) return;
 
@@ -247,7 +322,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
 
       if (isInputFocused || editingNodeId) return;
       const state = useEditorStore.getState();
-      if (state.commandPaletteOpen || state.appearanceOpen || !state.doc) return;
+      if (state.commandPaletteOpen || state.appearanceOpen || state.printOpen || !state.doc) return;
 
       const mod = e.ctrlKey || e.metaKey;
 
@@ -285,6 +360,12 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
       if (e.key === '0') {
         e.preventDefault();
         setCamera((c) => ({ ...c, zoom: 1 }));
+        return;
+      }
+
+      if (state.selectedConnectionId && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteConnection(state.selectedConnectionId);
         return;
       }
 
@@ -368,6 +449,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     addSibling,
     toggleCollapse,
     deleteNode,
+    deleteConnection,
+    cancelConnecting,
     startEditing,
     selectNode,
     updateNodeStyle,
@@ -378,7 +461,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     setCamera,
   ]);
 
-  // Wheel zoom & trackpad pan
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     const rect = containerRef.current?.getBoundingClientRect();
@@ -412,6 +494,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     if (editingNodeId) {
       commitEdit(true);
     }
+    if (connectingFromId) {
+      cancelConnecting();
+      return;
+    }
     if (e.button === 0 || e.button === 1 || e.button === 2) {
       setIsPanning(true);
       panStartRef.current = {
@@ -432,6 +518,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     ln: { x: number; y: number }
   ) => {
     e.stopPropagation();
+    if (connectingFromId) {
+      completeConnection(nodeId);
+      return;
+    }
     if (editingNodeId === nodeId) return;
     if (editingNodeId) commitEdit(true);
 
@@ -589,7 +679,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     setManualOffset,
   ]);
 
-  // Touch pinch zoom
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
       const t1 = e.touches[0];
@@ -642,7 +731,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     addFloatingTopic(Math.round(worldX), Math.round(worldY), true);
   };
 
-  // Focus mode active chain
   const focusChain = useMemo(() => {
     if (!focusMode || !selectedNodeId || !doc) return null;
     const set = new Set<string>();
@@ -666,7 +754,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   const theme = getThemeById(doc.meta.themeId);
   const q = searchQuery.trim().toLowerCase();
 
-  // Viewport culling bounds in world space
   const cullPad = 240;
   const viewMinX = -camera.x / camera.zoom - cullPad;
   const viewMinY = -camera.y / camera.zoom - cullPad;
@@ -698,7 +785,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
     (j) => j.x >= viewMinX && j.x <= viewMaxX && j.y >= viewMinY && j.y <= viewMaxY
   );
 
-  // Grid background CSS
   let bgStyle: React.CSSProperties = { backgroundColor: theme.canvasBg };
   const gridStep = Math.max(12, 24 * camera.zoom);
   const bgPos = `${camera.x}px ${camera.y}px`;
@@ -723,6 +809,12 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
   const selectedIsPrimaryRoot =
     selectedMindNode !== null && selectedMindNode.parentId === null && !selectedMindNode.isFloating;
 
+  const selectedConnectionLayout = selectedConnectionId
+    ? layout.connections.find((c) => c.id === selectedConnectionId) ?? null
+    : null;
+  const selectedConnectionData =
+    selectedConnectionId && doc.connections ? doc.connections[selectedConnectionId] ?? null : null;
+
   return (
     <div
       ref={containerRef}
@@ -736,9 +828,26 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
       onTouchEnd={handleTouchEnd}
       onContextMenu={(e) => e.preventDefault()}
       className={`relative w-full h-full overflow-hidden select-none touch-none ${
-        isPanning ? 'cursor-grabbing' : 'cursor-default'
+        connectingFromId ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-default'
       }`}
     >
+      {/* Connection Mode Banner */}
+      {connectingFromId && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 ma-pill rounded-full px-4 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-2 shadow-xl"
+        >
+          <span>接続先のノードをクリックしてください</span>
+          <button
+            type="button"
+            onClick={cancelConnecting}
+            className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 text-[11px] cursor-pointer"
+          >
+            キャンセル (Esc)
+          </button>
+        </div>
+      )}
+
       {/* Transformed World Layer */}
       <div
         data-canvas-bg="1"
@@ -748,12 +857,72 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* SVG Edges & Junction Rings Layer */}
+        {/* SVG Layer: Boundaries -> Branch Edges -> Junctions -> Cross Connections */}
         <svg
           className="overflow-visible absolute top-0 left-0 pointer-events-none"
           width="1"
           height="1"
         >
+          <defs>
+            {CONN_COLORS.map((c) => (
+              <marker
+                key={c}
+                id={`arrow-${c.slice(1)}`}
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill={c} />
+              </marker>
+            ))}
+          </defs>
+
+          {/* Subtree Boundaries */}
+          {layout.boundaries.map((b) => {
+            const dimmed = focusChain !== null && !focusChain.has(b.rootNodeId);
+            return (
+              <g key={b.id} opacity={dimmed ? 0.14 : 1}>
+                <rect
+                  x={b.x}
+                  y={b.y}
+                  width={b.width}
+                  height={b.height}
+                  rx={18}
+                  fill={b.color}
+                  fillOpacity={0.07}
+                  stroke={b.color}
+                  strokeWidth={1.8}
+                  strokeDasharray={b.shape === 'cloud' ? '6 4' : undefined}
+                />
+                {b.label && (
+                  <g transform={`translate(${b.x + 12}, ${b.y - 9})`}>
+                    <rect
+                      x={0}
+                      y={0}
+                      width={Math.max(46, b.label.length * 10 + 16)}
+                      height={18}
+                      rx={9}
+                      fill={b.color}
+                    />
+                    <text
+                      x={8}
+                      y={12.5}
+                      fill="#ffffff"
+                      fontSize="10"
+                      fontWeight="700"
+                    >
+                      {b.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Branch Edges */}
           {visibleEdges.map((edge) => {
             const dimmed =
               focusChain !== null &&
@@ -772,7 +941,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
             );
           })}
 
-          {/* Hollow circular junction rings (click to collapse / expand) */}
+          {/* Hollow circular junction rings */}
           {visibleJunctions.map((j) => {
             const dimmed = focusChain !== null && !focusChain.has(j.nodeId);
             return (
@@ -822,6 +991,57 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
             );
           })}
 
+          {/* Cross-Branch Connections */}
+          {layout.connections.map((conn) => {
+            const isSel = selectedConnectionId === conn.id;
+            const markerColor = CONN_COLORS.includes(conn.color) ? conn.color.slice(1) : '6366f1';
+            return (
+              <g
+                key={conn.id}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  selectConnection(conn.id);
+                }}
+                className="pointer-events-auto cursor-pointer"
+              >
+                <path d={conn.d} fill="none" stroke="transparent" strokeWidth={14} />
+                <path
+                  d={conn.d}
+                  fill="none"
+                  stroke={conn.color}
+                  strokeWidth={isSel ? 3 : 2}
+                  strokeDasharray={conn.dashed ? '6 4' : undefined}
+                  markerEnd={`url(#arrow-${markerColor})`}
+                />
+                {conn.label && (
+                  <g transform={`translate(${conn.midX}, ${conn.midY})`}>
+                    <rect
+                      x={-(conn.label.length * 6 + 10)}
+                      y={-10}
+                      width={conn.label.length * 12 + 20}
+                      height={20}
+                      rx={10}
+                      fill={theme.canvasBg}
+                      stroke={conn.color}
+                      strokeWidth={1.2}
+                    />
+                    <text
+                      x={0}
+                      y={3.5}
+                      textAnchor="middle"
+                      fill={conn.color}
+                      fontSize="11"
+                      fontWeight="600"
+                    >
+                      {conn.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
           {/* Drag-to-reparent preview line */}
           {dragNode?.active && dragNode.hoverTargetId && (() => {
             const target = layout.nodes.get(dragNode.hoverTargetId);
@@ -853,9 +1073,14 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
           const isSelected = selectedNodeId === node.id;
           const isEditing = editingNodeId === node.id;
           const isHoverTarget = dragNode?.active && dragNode.hoverTargetId === node.id;
+          const isDropTarget = dropFileNodeId === node.id;
           const isDraggingSelf = dragNode?.active && dragNode.nodeId === node.id;
-          const isMatched = q !== '' && node.text.toLowerCase().includes(q);
+          const isMatched =
+            q !== '' &&
+            (node.text.toLowerCase().includes(q) ||
+              (node.noteMarkdown ?? '').toLowerCase().includes(q));
           const dimmed = focusChain !== null && !focusChain.has(node.id);
+          const rollup = layout.taskRollups.get(node.id);
 
           const dragDx = isDraggingSelf
             ? (dragNode.curClientX - dragNode.startClientX) / camera.zoom
@@ -885,19 +1110,20 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
 
           const textColor = node.style.textColor ?? (isRoot ? theme.rootText : theme.nodeText);
           const focusRingColor = theme.isDark ? '#38bdf8' : '#2563eb';
-          const borderColor = isHoverTarget
+          const borderColor = isHoverTarget || isDropTarget
             ? '#10b981'
             : isSelected
             ? focusRingColor
             : node.style.borderColor ?? (isRoot ? theme.rootBorder : ln.branchColor);
 
           const borderStyleCss: React.CSSProperties =
-            isSelected || isHoverTarget
+            isSelected || isHoverTarget || isDropTarget
               ? {
                   border: `2px solid ${borderColor}`,
-                  boxShadow: isHoverTarget
-                    ? '0 0 0 4px rgba(16, 185, 129, 0.22)'
-                    : '0 2px 10px rgba(37, 99, 235, 0.12)',
+                  boxShadow:
+                    isHoverTarget || isDropTarget
+                      ? '0 0 0 4px rgba(16, 185, 129, 0.22)'
+                      : '0 2px 10px rgba(37, 99, 235, 0.12)',
                 }
               : shape === 'underline'
               ? {
@@ -913,6 +1139,9 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                   border: `1.5px solid ${borderColor}`,
                 };
 
+          const imageAttachments = (node.attachments ?? []).filter((a) => a.isImage);
+          const docAttachments = (node.attachments ?? []).filter((a) => !a.isImage);
+
           return (
             <div
               key={node.id}
@@ -922,6 +1151,23 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 startEditing(node.id, null);
+              }}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('Files')) {
+                  e.preventDefault();
+                  setDropFileNodeId(node.id);
+                }
+              }}
+              onDragLeave={() => {
+                if (dropFileNodeId === node.id) setDropFileNodeId(null);
+              }}
+              onDrop={(e) => {
+                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropFileNodeId(null);
+                  void handleUploadFilesForNode(node.id, e.dataTransfer.files);
+                }
               }}
               style={{
                 left: `${ln.x + dragDx}px`,
@@ -937,7 +1183,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                 zIndex: isEditing ? 40 : isSelected ? 20 : 10,
                 ...borderStyleCss,
               }}
-              className={`pointer-events-auto absolute max-w-[340px] min-w-[52px] px-2.5 py-1 transition-colors cursor-pointer ${
+              className={`pointer-events-auto absolute max-w-[360px] min-w-[52px] px-2.5 py-1 transition-colors cursor-pointer ${
                 isBorderless && !isSelected
                   ? theme.isDark
                     ? 'hover:bg-white/[0.06]'
@@ -945,6 +1191,41 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                   : ''
               } ${isMatched ? 'ring-4 ring-amber-400/75' : ''}`}
             >
+              {/* Image Attachments Preview */}
+              {imageAttachments.length > 0 && (
+                <div className="mb-1.5 flex flex-wrap gap-1 justify-center">
+                  {imageAttachments.map((att) => {
+                    const url = mapId ? api.attachmentUrl(mapId, att.id) : '';
+                    return (
+                      <div key={att.id} className="relative group/att">
+                        <img
+                          src={url}
+                          alt={att.name}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setLightboxUrl(url);
+                          }}
+                          className="max-h-24 max-w-[180px] rounded-lg object-cover border border-slate-200/80 dark:border-slate-700/80 shadow-xs"
+                        />
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (mapId) void api.deleteAttachment(mapId, att.id);
+                            removeAttachment(node.id, att.id);
+                          }}
+                          className="opacity-0 group-hover/att:opacity-100 absolute top-1 right-1 w-5 h-5 rounded-full bg-slate-900/70 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                          title="添付を削除"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {isEditing ? (
                 <textarea
                   ref={editTextareaRef}
@@ -975,13 +1256,138 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
                 />
               ) : (
                 <div className="flex items-center justify-center gap-1.5 whitespace-pre-wrap break-words leading-snug text-center">
-                  <span>{node.text || ' '}</span>
+                  {/* Task Checkbox */}
+                  {node.task && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTaskChecked(node.id);
+                      }}
+                      className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition cursor-pointer ${
+                        node.task.checked
+                          ? 'bg-emerald-500 border-emerald-500 text-white'
+                          : 'border-slate-400/70 hover:border-blue-500'
+                      }`}
+                      title="タスク完了切替"
+                    >
+                      {node.task.checked && <Check className="w-3 h-3 stroke-[3]" />}
+                    </button>
+                  )}
+
+                  {/* Icons / Emojis */}
+                  {node.icons && node.icons.length > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-[0.95em] shrink-0">
+                      {node.icons.map((ic, idx) => (
+                        <span key={`${ic}-${idx}`}>{ic}</span>
+                      ))}
+                    </span>
+                  )}
+
+                  {/* Text */}
+                  <span className={node.task?.checked ? 'line-through opacity-55' : ''}>
+                    {node.text || ' '}
+                  </span>
+
+                  {/* Due Date Badge */}
+                  {node.task?.dueDate && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[10px] font-medium shrink-0">
+                      {node.task.dueDate}
+                    </span>
+                  )}
+
+                  {/* Descendant Task Rollup Progress Ring */}
+                  {rollup && rollup.total > 0 && (
+                    <span
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-300 text-[10px] font-bold shrink-0"
+                      title={`サブタスク進捗: ${rollup.done}/${rollup.total}`}
+                    >
+                      <svg viewBox="0 0 16 16" className="w-3 h-3 -rotate-90">
+                        <circle
+                          cx="8"
+                          cy="8"
+                          r="6"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeOpacity="0.25"
+                          strokeWidth="2.4"
+                        />
+                        <circle
+                          cx="8"
+                          cy="8"
+                          r="6"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.4"
+                          strokeDasharray={`${(rollup.done / rollup.total) * 37.7} 37.7`}
+                        />
+                      </svg>
+                      {rollup.done}/{rollup.total}
+                    </span>
+                  )}
+
+                  {/* Note Indicator */}
                   {node.noteMarkdown && (
                     <FileText
                       className="w-3.5 h-3.5 shrink-0 opacity-60"
                       aria-label="ノートあり"
                     />
                   )}
+
+                  {/* Portal Link Jump Badge */}
+                  {node.portalLink && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenPortalMap?.(node.portalLink!.targetMapId);
+                      }}
+                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 text-[10px] font-semibold shrink-0 cursor-pointer"
+                      title={`マップへ移動: ${node.portalLink.targetMapTitle || 'リンク先'}`}
+                    >
+                      <ExternalLink className="w-2.5 h-2.5" />
+                      {node.portalLink.targetMapTitle ? (
+                        <span className="max-w-[70px] truncate">{node.portalLink.targetMapTitle}</span>
+                      ) : null}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Document Attachment Chips */}
+              {docAttachments.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1 justify-center">
+                  {docAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-600 dark:text-slate-300"
+                    >
+                      <Paperclip className="w-2.5 h-2.5 shrink-0" />
+                      <a
+                        href={mapId ? api.attachmentUrl(mapId, att.id) : '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="max-w-[110px] truncate hover:underline"
+                      >
+                        {att.name}
+                      </a>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (mapId) void api.deleteAttachment(mapId, att.id);
+                          removeAttachment(node.id, att.id);
+                        }}
+                        className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -1009,7 +1415,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
           selectedMindNode &&
           !editingNodeId &&
           !dragNode?.active &&
-          !isPanning && (() => {
+          !isPanning &&
+          !connectingFromId && (() => {
             const isLeft = selectedLayoutNode.side === 'left';
             const isDown = selectedLayoutNode.side === 'down';
             const childBtnX = isDown
@@ -1074,8 +1481,72 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({ wheelMode, onLayoutReady
           })()}
       </div>
 
+      {/* Connection Inline Editor Popover */}
+      {selectedConnectionLayout && selectedConnectionData && (
+        <div
+          style={{
+            left: `${Math.max(
+              150,
+              Math.min(
+                viewportRect.width - 150,
+                selectedConnectionLayout.midX * camera.zoom + camera.x
+              )
+            )}px`,
+            top: `${Math.max(
+              72,
+              Math.min(
+                viewportRect.height - 90,
+                selectedConnectionLayout.midY * camera.zoom + camera.y - 44
+              )
+            )}px`,
+            transform: 'translateX(-50%)',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute z-40 ma-pill rounded-2xl p-2 flex items-center gap-1.5 text-xs shadow-xl"
+        >
+          <input
+            type="text"
+            value={selectedConnectionData.label ?? ''}
+            onChange={(e) => updateConnection(selectedConnectionData.id, { label: e.target.value })}
+            placeholder="ラベル..."
+            className="w-24 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          {CONN_COLORS.slice(0, 4).map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => updateConnection(selectedConnectionData.id, { color: c })}
+              className={`w-4 h-4 rounded-full cursor-pointer ${
+                selectedConnectionData.color === c ? 'ring-2 ring-offset-1 ring-slate-400' : ''
+              }`}
+              style={{ backgroundColor: c }}
+            />
+          ))}
+          <button
+            type="button"
+            onClick={() =>
+              updateConnection(selectedConnectionData.id, {
+                dashed: !(selectedConnectionData.dashed ?? true),
+              })
+            }
+            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
+          >
+            {selectedConnectionData.dashed ?? true ? '破線' : '実線'}
+          </button>
+          <button
+            type="button"
+            onClick={() => deleteConnection(selectedConnectionData.id)}
+            className="p-1 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+            title="関連線を削除"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Floating Context Toolbar */}
-      {selectedLayoutNode && !editingNodeId && !dragNode?.active && !isPanning && (
+      {selectedLayoutNode && !editingNodeId && !dragNode?.active && !isPanning && !connectingFromId && (
         <FloatingToolbar
           layoutNode={selectedLayoutNode}
           viewportRect={viewportRect}

@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Archive,
+  ArrowUpRight,
+  BookmarkPlus,
   Check,
   ChevronDown,
   Cloud,
   CloudDownload,
+  CloudOff,
   Command,
   Crosshair,
   Eye,
   FileCode2,
+  FileImage,
   FileText,
+  GraduationCap,
   HelpCircle,
   Home,
   Layers,
@@ -21,24 +27,37 @@ import {
   Network,
   Palette,
   Plus,
+  Printer,
   Redo2,
   RotateCcw,
   Search,
   Share2,
   Sun,
   Undo2,
+  Workflow,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
-import { buildSafeHierarchy } from '../engine/layout';
+import {
+  exportToMarkdown,
+  exportToMermaid,
+  exportToPngBlob,
+  exportToPortableZip,
+  exportToSvgString,
+  triggerBlobDownload,
+} from '../engine/exporters';
+import { generateThumbnailSvg } from '../engine/layout';
+import { getCachedMap, getDirtyMaps, markMapClean } from '../engine/offlineCache';
 import { useEditorStore } from '../store/useEditorStore';
-import type { LayoutType, MindMapDocument, UserProfile, ViewMode } from '../types/mindmap';
+import type { BacklinkItem, LayoutType, UserProfile, ViewMode } from '../types/mindmap';
 import { AppearanceModal } from './AppearanceModal';
 import { CommandPalette } from './CommandPalette';
 import { MindCanvas } from './MindCanvas';
 import { MobileQuickBar } from './MobileQuickBar';
 import { OutlineView } from './OutlineView';
+import { PrintModal } from './PrintModal';
 import { SearchBar } from './SearchBar';
+import { TutorialOverlay } from './TutorialOverlay';
 
 interface EditorProps {
   mapId: string;
@@ -47,6 +66,7 @@ interface EditorProps {
   wheelMode: 'trackpad' | 'mouse';
   onSetAppTheme: (theme: 'light' | 'dark') => void;
   onToggleWheelMode: () => void;
+  onOpenMap: (mapId: string) => void;
   onBackHome: () => void;
 }
 
@@ -58,40 +78,8 @@ type ChromePopover =
   | 'layers'
   | 'share'
   | 'help'
+  | 'backlinks'
   | null;
-
-function docToMarkdown(doc: MindMapDocument): string {
-  const { rootId, floatingRoots, childrenMap } = buildSafeHierarchy(doc);
-  const lines: string[] = [];
-  const walk = (id: string, depth: number) => {
-    const n = doc.nodes[id];
-    if (!n) return;
-    if (depth === 0) {
-      lines.push(`# ${n.text}`);
-    } else {
-      lines.push(`${'  '.repeat(depth - 1)}- ${n.text}`);
-    }
-    if (n.noteMarkdown?.trim()) {
-      lines.push(`${'  '.repeat(depth)}> ${n.noteMarkdown.trim().replace(/\n/g, ' ')}`);
-    }
-    (childrenMap.get(id) ?? []).forEach((k) => walk(k.id, depth + 1));
-  };
-  if (rootId) walk(rootId, 0);
-  floatingRoots.forEach((f) => walk(f.id, 1));
-  return lines.join('\n');
-}
-
-function triggerDownload(filename: string, content: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
 
 export const Editor: React.FC<EditorProps> = ({
   mapId,
@@ -100,18 +88,22 @@ export const Editor: React.FC<EditorProps> = ({
   wheelMode,
   onSetAppTheme,
   onToggleWheelMode,
+  onOpenMap,
   onBackHome,
 }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [chromePopover, setChromePopover] = useState<ChromePopover>(null);
   const [copiedMsg, setCopiedMsg] = useState('');
+  const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);
+  const [toastMsg, setToastMsg] = useState('');
 
   const doc = useEditorStore((s) => s.doc);
   const viewMode = useEditorStore((s) => s.viewMode);
   const focusMode = useEditorStore((s) => s.focusMode);
   const saveStatus = useEditorStore((s) => s.saveStatus);
   const camera = useEditorStore((s) => s.camera);
+  const lightboxUrl = useEditorStore((s) => s.lightboxUrl);
   const undoLen = useEditorStore((s) => s.undoStack.length);
   const redoLen = useEditorStore((s) => s.redoStack.length);
 
@@ -125,6 +117,9 @@ export const Editor: React.FC<EditorProps> = ({
   const setSearchOpen = useEditorStore((s) => s.setSearchOpen);
   const setCommandPaletteOpen = useEditorStore((s) => s.setCommandPaletteOpen);
   const setAppearanceOpen = useEditorStore((s) => s.setAppearanceOpen);
+  const setPrintOpen = useEditorStore((s) => s.setPrintOpen);
+  const setLightboxUrl = useEditorStore((s) => s.setLightboxUrl);
+  const startTutorial = useEditorStore((s) => s.startTutorial);
   const setCamera = useEditorStore((s) => s.setCamera);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
@@ -136,19 +131,45 @@ export const Editor: React.FC<EditorProps> = ({
     focusNode: (nodeId: string) => void;
   } | null>(null);
 
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg(''), 2400);
+  }, []);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
     setLoadError('');
+    setBacklinks([]);
+
     api
       .getMap(mapId)
-      .then((res) => {
+      .then(async (res) => {
         if (!active) return;
-        loadDocument(res.map.id, res.map.document);
+        const cached = await getCachedMap(mapId);
+        if (cached && cached.dirty && cached.updatedAt > res.map.updatedAt * 1000) {
+          loadDocument(res.map.id, cached.document);
+          void flushSave();
+          showToast('オフライン編集内容を同期しました');
+        } else {
+          loadDocument(res.map.id, res.map.document);
+        }
+        api
+          .getBacklinks(mapId)
+          .then((bl) => {
+            if (active) setBacklinks(bl.backlinks);
+          })
+          .catch(() => {});
       })
-      .catch((err) => {
+      .catch(async (err) => {
         if (!active) return;
-        setLoadError(err instanceof Error ? err.message : 'プロジェクトの読み込みに失敗しました。');
+        const cached = await getCachedMap(mapId);
+        if (cached) {
+          loadDocument(cached.mapId, cached.document);
+          showToast('オフラインキャッシュから開きました');
+        } else {
+          setLoadError(err instanceof Error ? err.message : 'プロジェクトの読み込みに失敗しました。');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -157,7 +178,32 @@ export const Editor: React.FC<EditorProps> = ({
     return () => {
       active = false;
     };
-  }, [mapId, loadDocument]);
+  }, [mapId, loadDocument, flushSave, showToast]);
+
+  // Auto-flush dirty offline maps when returning online
+  useEffect(() => {
+    const onOnline = async () => {
+      const dirty = await getDirtyMaps();
+      for (const rec of dirty) {
+        try {
+          await api.updateMap(rec.mapId, {
+            title: rec.title,
+            document: rec.document,
+            thumbnailSvg: rec.thumbnailSvg,
+          });
+          await markMapClean(rec.mapId);
+        } catch {
+          // Ignore and retry later
+        }
+      }
+      if (dirty.length > 0) {
+        void flushSave();
+        showToast('オンライン復帰により変更を同期しました');
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [flushSave, showToast]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -186,6 +232,32 @@ export const Editor: React.FC<EditorProps> = ({
     resetStore();
     onBackHome();
   }, [flushSave, resetStore, onBackHome]);
+
+  const handleJumpMap = useCallback(
+    async (targetId: string) => {
+      await flushSave();
+      onOpenMap(targetId);
+    },
+    [flushSave, onOpenMap]
+  );
+
+  const handleSaveAsTemplate = async () => {
+    if (!doc) return;
+    setChromePopover(null);
+    const tplTitle = window.prompt('テンプレート名を入力してください', doc.meta.title);
+    if (!tplTitle || !tplTitle.trim()) return;
+    try {
+      await api.createTemplate({
+        title: tplTitle.trim(),
+        category: 'カスタム',
+        document: doc,
+        thumbnailSvg: generateThumbnailSvg(doc),
+      });
+      showToast(`テンプレート「${tplTitle.trim()}」を保存しました`);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'テンプレート保存に失敗しました。');
+    }
+  };
 
   const handleSetAppThemeWithMapSync = useCallback(
     (nextTheme: 'light' | 'dark') => {
@@ -250,6 +322,7 @@ export const Editor: React.FC<EditorProps> = ({
           >
             <MindCanvas
               wheelMode={wheelMode}
+              onOpenPortalMap={(id) => void handleJumpMap(id)}
               onLayoutReady={(controls) => {
                 canvasControlsRef.current = controls;
               }}
@@ -302,13 +375,30 @@ export const Editor: React.FC<EditorProps> = ({
           </button>
 
           {chromePopover === 'leftMenu' && (
-            <div className="absolute left-0 top-full mt-2 w-52 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+            <div className="absolute left-0 top-full mt-2 w-56 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
               <button
                 type="button"
                 onClick={() => void handleGoHome()}
                 className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
               >
                 <Home className="w-3.5 h-3.5" /> ホームへ戻る
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveAsTemplate()}
+                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 text-indigo-500" /> テンプレートとして保存
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setChromePopover(null);
+                  startTutorial();
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-blue-500" /> チュートリアルを開始
               </button>
               <button
                 type="button"
@@ -339,12 +429,50 @@ export const Editor: React.FC<EditorProps> = ({
           className="bg-transparent text-sm font-bold px-1.5 py-1 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-32 sm:w-44 truncate"
         />
 
-        {/* Cloud Saved Indicator */}
+        {/* Backlinks Pill */}
+        {backlinks.length > 0 && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => togglePopover('backlinks')}
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer"
+              title="このマップを参照している他マップ"
+            >
+              <ArrowUpRight className="w-3 h-3" />
+              {backlinks.length}
+            </button>
+            {chromePopover === 'backlinks' && (
+              <div className="absolute left-0 top-full mt-2 w-56 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+                <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  被リンク ({backlinks.length})
+                </div>
+                {backlinks.map((bl) => (
+                  <button
+                    key={`${bl.sourceMapId}-${bl.sourceNodeId}`}
+                    type="button"
+                    onClick={() => {
+                      setChromePopover(null);
+                      void handleJumpMap(bl.sourceMapId);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="truncate font-medium">{bl.title}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Cloud Saved / Offline Indicator */}
         <span
           className="hidden sm:inline-flex items-center justify-center w-7 h-7 text-slate-400"
           title={
             saveStatus === 'saving'
               ? '保存中...'
+              : saveStatus === 'offline'
+              ? 'オフライン保存済み（接続時に自動同期）'
               : saveStatus === 'error'
               ? '保存に失敗しました'
               : 'クラウド保存済み'
@@ -352,6 +480,8 @@ export const Editor: React.FC<EditorProps> = ({
         >
           {saveStatus === 'saving' ? (
             <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+          ) : saveStatus === 'offline' ? (
+            <CloudOff className="w-4 h-4 text-amber-500" />
           ) : saveStatus === 'error' ? (
             <Cloud className="w-4 h-4 text-rose-500" />
           ) : (
@@ -443,27 +573,70 @@ export const Editor: React.FC<EditorProps> = ({
 
         {/* Top-Right Pill B: Export / Fit / Share / Avatar */}
         <div className="ma-pill rounded-2xl px-1.5 py-1.5 flex items-center gap-1">
-          {/* Quick Export Popover */}
+          {/* Rich Export & Print Popover */}
           <div className="relative">
             <button
               type="button"
               onClick={() => togglePopover('export')}
               className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-              title="エクスポート"
+              title="エクスポート・印刷"
             >
               <CloudDownload className="w-4 h-4" />
             </button>
 
             {chromePopover === 'export' && (
-              <div className="absolute right-0 top-full mt-2 w-52 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+              <div className="absolute right-0 top-full mt-2 w-60 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
                 <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  エクスポート
+                  画像・印刷
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setChromePopover(null);
+                    const blob = await exportToPngBlob(doc, { scale: 2 });
+                    triggerBlobDownload(`${safeFileBase}.png`, blob);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <FileImage className="w-3.5 h-3.5 text-indigo-500" /> PNG 画像 (高解像度 2x)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChromePopover(null);
+                    const svg = exportToSvgString(doc);
+                    triggerBlobDownload(
+                      `${safeFileBase}.svg`,
+                      new Blob([svg], { type: 'image/svg+xml' })
+                    );
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <FileCode2 className="w-3.5 h-3.5 text-sky-500" /> SVG ベクター (.svg)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChromePopover(null);
+                    setPrintOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> 印刷 / PDF 保存
+                </button>
+
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  テキスト・アーカイブ
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    triggerDownload(`${safeFileBase}.md`, docToMarkdown(doc), 'text/markdown');
                     setChromePopover(null);
+                    triggerBlobDownload(
+                      `${safeFileBase}.md`,
+                      new Blob([exportToMarkdown(doc)], { type: 'text/markdown' })
+                    );
                   }}
                   className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                 >
@@ -472,16 +645,39 @@ export const Editor: React.FC<EditorProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    triggerDownload(
-                      `${safeFileBase}.matelier.json`,
-                      JSON.stringify(doc, null, 2),
-                      'application/json'
-                    );
                     setChromePopover(null);
+                    triggerBlobDownload(
+                      `${safeFileBase}.mmd`,
+                      new Blob([exportToMermaid(doc)], { type: 'text/plain' })
+                    );
                   }}
                   className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                 >
-                  <FileCode2 className="w-3.5 h-3.5 text-emerald-500" /> MindAtelier JSON
+                  <Workflow className="w-3.5 h-3.5 text-pink-500" /> Mermaid 記法 (.mmd)
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setChromePopover(null);
+                    const blob = await exportToPortableZip(doc, mapId);
+                    triggerBlobDownload(`${safeFileBase}.matelier.zip`, blob);
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5 text-amber-500" /> パッケージ (.matelier.zip)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChromePopover(null);
+                    triggerBlobDownload(
+                      `${safeFileBase}.matelier.json`,
+                      new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
+                    );
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <FileCode2 className="w-3.5 h-3.5 text-emerald-500" /> JSON (.matelier.json)
                 </button>
               </div>
             )}
@@ -562,7 +758,6 @@ export const Editor: React.FC<EditorProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="hidden sm:flex absolute bottom-4 right-4 z-30 ma-pill rounded-2xl px-2 py-1.5 items-center gap-1 text-slate-700 dark:text-slate-200"
       >
-        {/* View Mode & Layout Dropdown */}
         <div className="relative">
           <button
             type="button"
@@ -640,7 +835,6 @@ export const Editor: React.FC<EditorProps> = ({
 
         <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
-        {/* Zoom Controls */}
         <button
           type="button"
           onClick={() =>
@@ -672,7 +866,6 @@ export const Editor: React.FC<EditorProps> = ({
 
         <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
 
-        {/* Canvas Tools Popover */}
         <div className="relative">
           <button
             type="button"
@@ -727,6 +920,16 @@ export const Editor: React.FC<EditorProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  setChromePopover(null);
+                  startTutorial();
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5" /> チュートリアル
+              </button>
+              <button
+                type="button"
                 onClick={() => setChromePopover('help')}
                 className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
               >
@@ -736,6 +939,13 @@ export const Editor: React.FC<EditorProps> = ({
           )}
         </div>
       </div>
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 ma-pill rounded-full px-4 py-1.5 text-xs font-semibold shadow-xl">
+          {toastMsg}
+        </div>
+      )}
 
       {/* Share / Quick Copy Modal */}
       {chromePopover === 'share' && (
@@ -764,7 +974,7 @@ export const Editor: React.FC<EditorProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(docToMarkdown(doc));
+                  void navigator.clipboard?.writeText(exportToMarkdown(doc));
                   setCopiedMsg('Markdownをコピーしました');
                   window.setTimeout(() => setCopiedMsg(''), 2000);
                 }}
@@ -774,16 +984,13 @@ export const Editor: React.FC<EditorProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  triggerDownload(
-                    `${safeFileBase}.matelier.json`,
-                    JSON.stringify(doc, null, 2),
-                    'application/json'
-                  );
+                onClick={async () => {
+                  const blob = await exportToPortableZip(doc, mapId);
+                  triggerBlobDownload(`${safeFileBase}.matelier.zip`, blob);
                 }}
                 className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
               >
-                MindAtelier JSON ファイルとして保存
+                添付ファイル込みパッケージ (.matelier.zip) として保存
               </button>
             </div>
           </div>
@@ -824,6 +1031,30 @@ export const Editor: React.FC<EditorProps> = ({
         </div>
       )}
 
+      {/* Image Lightbox Modal */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-6"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxUrl(null)}
+            className="absolute top-5 right-5 p-2 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={lightboxUrl}
+            alt="Preview"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-full rounded-xl shadow-2xl object-contain"
+          />
+        </div>
+      )}
+
+      <TutorialOverlay />
+      <PrintModal />
       <SearchBar onFocusNode={(id) => canvasControlsRef.current?.focusNode(id)} />
       <MobileQuickBar />
       <CommandPalette

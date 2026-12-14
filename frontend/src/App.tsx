@@ -5,6 +5,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { Dashboard } from './components/Dashboard';
 import { Editor } from './components/Editor';
 import { SetupWizard } from './components/SetupWizard';
+import { useEditorStore } from './store/useEditorStore';
 import type { SiteInfo, UserProfile } from './types/mindmap';
 
 export const App: React.FC = () => {
@@ -110,6 +111,7 @@ export const App: React.FC = () => {
           setUser(res.user);
           setSite(res.site);
           openMap(res.welcomeMapId);
+          useEditorStore.getState().startTutorial();
         }}
       />
     );
@@ -136,6 +138,7 @@ export const App: React.FC = () => {
         wheelMode={wheelMode}
         onSetAppTheme={handleSetAppTheme}
         onToggleWheelMode={handleToggleWheelMode}
+        onOpenMap={openMap}
         onBackHome={closeMap}
       />
     );

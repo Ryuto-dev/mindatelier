@@ -1,11 +1,14 @@
 import type {
+  BacklinkItem,
   EnvCheck,
   FolderItem,
   MapDetail,
   MapSummary,
   MindMapDocument,
+  NodeAttachment,
   SiteInfo,
   TagItem,
+  TemplateItem,
   UserPreferences,
   UserProfile,
 } from '../types/mindmap';
@@ -40,7 +43,8 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
-  if (!headers.has('Content-Type') && init.body !== undefined) {
+  const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+  if (!headers.has('Content-Type') && init.body !== undefined && !isFormData) {
     headers.set('Content-Type', 'application/json');
   }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && csrfToken) {
@@ -224,7 +228,8 @@ export const api = {
   async createMap(payload: {
     title?: string;
     folderId?: string | null;
-    template?: 'blank' | 'brainstorm' | 'meeting';
+    template?: 'blank' | 'brainstorm' | 'meeting' | 'wbs' | 'kpt' | 'swot';
+    document?: MindMapDocument;
     tagIds?: string[];
   }): Promise<{ map: MapDetail }> {
     return request('/maps', {
@@ -264,5 +269,49 @@ export const api = {
 
   async restoreMap(id: string): Promise<void> {
     await request(`/maps/${id}/restore`, { method: 'POST' });
+  },
+
+  async getBacklinks(id: string): Promise<{ backlinks: BacklinkItem[] }> {
+    return request(`/maps/${id}/backlinks`);
+  },
+
+  async uploadAttachment(mapId: string, nodeId: string, file: File): Promise<{ attachment: NodeAttachment }> {
+    const fd = new FormData();
+    fd.append('nodeId', nodeId);
+    fd.append('file', file);
+    return request(`/maps/${mapId}/attachments`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+
+  attachmentUrl(mapId: string, attId: string): string {
+    return `${apiBase()}/maps/${mapId}/attachments/${attId}`;
+  },
+
+  async deleteAttachment(mapId: string, attId: string): Promise<void> {
+    await request(`/maps/${mapId}/attachments/${attId}`, { method: 'DELETE' });
+  },
+
+  async listTemplates(): Promise<{ templates: TemplateItem[] }> {
+    return request('/templates');
+  },
+
+  async createTemplate(payload: {
+    title: string;
+    category?: string;
+    description?: string;
+    document: MindMapDocument;
+    thumbnailSvg?: string;
+    scope?: 'personal' | 'global';
+  }): Promise<{ template: TemplateItem }> {
+    return request('/templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteTemplate(id: string): Promise<void> {
+    await request(`/templates/${id}`, { method: 'DELETE' });
   },
 };

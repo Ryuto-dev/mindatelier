@@ -13,6 +13,8 @@ import {
   Home,
   Columns,
   MapPin,
+  Printer,
+  GraduationCap,
 } from 'lucide-react';
 import { useEditorStore } from '../store/useEditorStore';
 
@@ -54,6 +56,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const toggleFocusMode = useEditorStore((s) => s.toggleFocusMode);
   const resetAllManualLayouts = useEditorStore((s) => s.resetAllManualLayouts);
   const setAppearanceOpen = useEditorStore((s) => s.setAppearanceOpen);
+  const setPrintOpen = useEditorStore((s) => s.setPrintOpen);
+  const startTutorial = useEditorStore((s) => s.startTutorial);
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -184,6 +188,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: appTheme === 'dark' ? 'ライトモードへ切替' : 'ダークモードへ切替',
         icon: appTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />,
         run: onToggleAppTheme,
+      },
+      {
+        id: 'print',
+        group: '出力',
+        label: '印刷 / PDFプレビュー',
+        icon: <Printer className="w-4 h-4" />,
+        run: () => setPrintOpen(true),
+      },
+      {
+        id: 'tutorial',
+        group: 'ヘルプ',
+        label: 'クイックチュートリアルを開始',
+        icon: <GraduationCap className="w-4 h-4" />,
+        run: () => startTutorial(),
       },
       {
         id: 'go-home',

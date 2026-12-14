@@ -1,11 +1,16 @@
 import { create } from 'zustand';
 import { api } from '../api/client';
 import { generateThumbnailSvg, sortNodes } from '../engine/layout';
+import { cacheMap, markMapClean } from '../engine/offlineCache';
 import type {
   CanvasGridType,
   LayoutType,
+  MindBoundary,
+  MindConnection,
   MindMapDocument,
   MindNode,
+  NodeAttachment,
+  NodePortalLink,
   NodeStyle,
   ViewMode,
 } from '../types/mindmap';
@@ -28,11 +33,44 @@ function makeOrderBetween(prev?: string, next?: string): string {
   return `${prev}m`;
 }
 
-function uid(): string {
+function uid(prefix = 'n'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `n-${crypto.randomUUID().slice(0, 8)}`;
+    return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `n-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const EMOJI_SHORTCODES: Record<string, string> = {
+  ':fire:': '🔥',
+  ':star:': '⭐',
+  ':check:': '✅',
+  ':bulb:': '💡',
+  ':idea:': '💡',
+  ':rocket:': '🚀',
+  ':heart:': '❤️',
+  ':warn:': '⚠️',
+  ':flag:': '🚩',
+  ':ok:': '👌',
+  ':memo:': '📝',
+  ':pin:': '📌',
+  ':sparkles:': '✨',
+  ':tada:': '🎉',
+  ':question:': '❓',
+  ':smile:': '😊',
+  ':thumbsup:': '👍',
+  ':clock:': '⏰',
+  ':bug:': '🐛',
+  ':target:': '🎯',
+};
+
+export function applyEmojiShortcodes(text: string): string {
+  let out = text;
+  for (const [code, emoji] of Object.entries(EMOJI_SHORTCODES)) {
+    if (out.includes(code)) {
+      out = out.split(code).join(emoji);
+    }
+  }
+  return out;
 }
 
 export interface CameraState {
@@ -45,6 +83,8 @@ interface EditorState {
   mapId: string | null;
   doc: MindMapDocument | null;
   selectedNodeId: string | null;
+  selectedConnectionId: string | null;
+  connectingFromId: string | null;
   editingNodeId: string | null;
   initialEditText: string | null;
   viewMode: ViewMode;
@@ -53,7 +93,11 @@ interface EditorState {
   searchQuery: string;
   commandPaletteOpen: boolean;
   appearanceOpen: boolean;
-  saveStatus: 'saved' | 'saving' | 'dirty' | 'error';
+  printOpen: boolean;
+  lightboxUrl: string | null;
+  tutorialOpen: boolean;
+  tutorialStep: number;
+  saveStatus: 'saved' | 'saving' | 'dirty' | 'offline' | 'error';
   camera: CameraState;
   undoStack: MindMapDocument[];
   redoStack: MindMapDocument[];
@@ -61,6 +105,7 @@ interface EditorState {
   loadDocument: (mapId: string, doc: MindMapDocument) => void;
   resetStore: () => void;
   selectNode: (nodeId: string | null) => void;
+  selectConnection: (connId: string | null) => void;
   startEditing: (nodeId: string, initialText?: string | null) => void;
   stopEditing: () => void;
   setViewMode: (mode: ViewMode) => void;
@@ -69,6 +114,11 @@ interface EditorState {
   setSearchQuery: (q: string) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setAppearanceOpen: (open: boolean) => void;
+  setPrintOpen: (open: boolean) => void;
+  setLightboxUrl: (url: string | null) => void;
+  startTutorial: () => void;
+  setTutorialStep: (step: number) => void;
+  closeTutorial: () => void;
   setCamera: (updater: CameraState | ((prev: CameraState) => CameraState)) => void;
 
   mutateDoc: (mutator: (draft: MindMapDocument) => void, recordHistory?: boolean) => void;
@@ -78,6 +128,22 @@ interface EditorState {
   updateNodeText: (nodeId: string, text: string) => void;
   updateNodeNote: (nodeId: string, noteMarkdown: string) => void;
   updateNodeStyle: (nodeId: string, style: Partial<NodeStyle>) => void;
+  toggleNodeIcon: (nodeId: string, icon: string) => void;
+  toggleNodeTask: (nodeId: string) => void;
+  toggleTaskChecked: (nodeId: string) => void;
+  setTaskDueDate: (nodeId: string, dueDate: string) => void;
+  addAttachment: (nodeId: string, att: NodeAttachment) => void;
+  removeAttachment: (nodeId: string, attId: string) => void;
+  setPortalLink: (nodeId: string, link: NodePortalLink | null) => void;
+  startConnecting: (fromId: string) => void;
+  completeConnection: (toId: string) => void;
+  cancelConnecting: () => void;
+  updateConnection: (connId: string, patch: Partial<MindConnection>) => void;
+  deleteConnection: (connId: string) => void;
+  toggleBoundary: (rootNodeId: string) => void;
+  updateBoundary: (boundaryId: string, patch: Partial<MindBoundary>) => void;
+  deleteBoundary: (boundaryId: string) => void;
+
   deleteNode: (nodeId: string) => void;
   toggleCollapse: (nodeId: string) => void;
   reparentNode: (nodeId: string, newParentId: string) => void;
@@ -104,6 +170,10 @@ function scheduleSave(get: () => EditorState, set: (partial: Partial<EditorState
   if (saveTimer !== null) {
     window.clearTimeout(saveTimer);
   }
+  const { mapId, doc } = get();
+  if (mapId && doc) {
+    void cacheMap(mapId, doc.meta.title, doc, true);
+  }
   saveTimer = window.setTimeout(() => {
     void get().flushSave();
   }, 700);
@@ -114,6 +184,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   mapId: null,
   doc: null,
   selectedNodeId: null,
+  selectedConnectionId: null,
+  connectingFromId: null,
   editingNodeId: null,
   initialEditText: null,
   viewMode: 'map',
@@ -122,6 +194,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   searchQuery: '',
   commandPaletteOpen: false,
   appearanceOpen: false,
+  printOpen: false,
+  lightboxUrl: null,
+  tutorialOpen: false,
+  tutorialStep: 0,
   saveStatus: 'saved',
   camera: { x: 0, y: 0, zoom: 1 },
   undoStack: [],
@@ -133,10 +209,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       saveTimer = null;
     }
     const rootId = doc.nodes['node-root'] ? 'node-root' : Object.keys(doc.nodes)[0] ?? null;
+    const normalized = cloneDoc(doc);
+    if (!normalized.connections) normalized.connections = {};
+    if (!normalized.boundaries) normalized.boundaries = {};
+    void cacheMap(mapId, normalized.meta.title, normalized, false);
     set({
       mapId,
-      doc: cloneDoc(doc),
+      doc: normalized,
       selectedNodeId: rootId,
+      selectedConnectionId: null,
+      connectingFromId: null,
       editingNodeId: null,
       initialEditText: null,
       saveStatus: 'saved',
@@ -146,6 +228,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       searchQuery: '',
       commandPaletteOpen: false,
       appearanceOpen: false,
+      printOpen: false,
+      lightboxUrl: null,
     });
   },
 
@@ -158,16 +242,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       mapId: null,
       doc: null,
       selectedNodeId: null,
+      selectedConnectionId: null,
+      connectingFromId: null,
       editingNodeId: null,
       undoStack: [],
       redoStack: [],
+      printOpen: false,
+      lightboxUrl: null,
     });
   },
 
-  selectNode: (nodeId) => set({ selectedNodeId: nodeId }),
+  selectNode: (nodeId) => set({ selectedNodeId: nodeId, selectedConnectionId: null }),
+  selectConnection: (connId) => set({ selectedConnectionId: connId, selectedNodeId: null }),
 
   startEditing: (nodeId, initialText = null) =>
-    set({ selectedNodeId: nodeId, editingNodeId: nodeId, initialEditText: initialText }),
+    set({
+      selectedNodeId: nodeId,
+      selectedConnectionId: null,
+      editingNodeId: nodeId,
+      initialEditText: initialText,
+    }),
 
   stopEditing: () => set({ editingNodeId: null, initialEditText: null }),
 
@@ -178,6 +272,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setAppearanceOpen: (appearanceOpen) => set({ appearanceOpen }),
+  setPrintOpen: (printOpen) => set({ printOpen }),
+  setLightboxUrl: (lightboxUrl) => set({ lightboxUrl }),
+  startTutorial: () => set({ tutorialOpen: true, tutorialStep: 0 }),
+  setTutorialStep: (tutorialStep) => set({ tutorialStep }),
+  closeTutorial: () => set({ tutorialOpen: false }),
 
   setCamera: (updater) =>
     set((s) => ({
@@ -203,7 +302,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { doc } = get();
     if (!doc || !doc.nodes[parentId]) return null;
 
-    const newId = uid();
+    const newId = uid('n');
     get().mutateDoc((draft) => {
       const parent = draft.nodes[parentId];
       parent.collapsed = false;
@@ -230,6 +329,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     set({
       selectedNodeId: newId,
+      selectedConnectionId: null,
       editingNodeId: enterEdit ? newId : null,
       initialEditText: enterEdit ? '' : null,
     });
@@ -241,13 +341,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!doc || !doc.nodes[nodeId]) return null;
     const target = doc.nodes[nodeId];
 
-    // If root or floating root, Enter adds child
     if (target.parentId === null) {
       return get().addChild(nodeId, enterEdit);
     }
 
     const parentId = target.parentId;
-    const newId = uid();
+    const newId = uid('n');
 
     get().mutateDoc((draft) => {
       const siblings = sortNodes(
@@ -271,6 +370,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     set({
       selectedNodeId: newId,
+      selectedConnectionId: null,
       editingNodeId: enterEdit ? newId : null,
       initialEditText: enterEdit ? '' : null,
     });
@@ -278,7 +378,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   addFloatingTopic: (x, y, enterEdit = true) => {
-    const newId = uid();
+    const newId = uid('n');
     get().mutateDoc((draft) => {
       draft.nodes[newId] = {
         id: newId,
@@ -295,13 +395,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
     set({
       selectedNodeId: newId,
+      selectedConnectionId: null,
       editingNodeId: enterEdit ? newId : null,
       initialEditText: enterEdit ? '' : null,
     });
     return newId;
   },
 
-  updateNodeText: (nodeId, text) => {
+  updateNodeText: (nodeId, rawText) => {
+    const text = applyEmojiShortcodes(rawText);
     const current = get().doc?.nodes[nodeId];
     if (!current || current.text === text) return;
     get().mutateDoc((draft) => {
@@ -335,11 +437,168 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
+  toggleNodeIcon: (nodeId, icon) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node) return;
+      const cur = node.icons ?? [];
+      if (cur.includes(icon)) {
+        const next = cur.filter((i) => i !== icon);
+        node.icons = next.length > 0 ? next : undefined;
+      } else {
+        node.icons = [...cur, icon];
+      }
+    });
+  },
+
+  toggleNodeTask: (nodeId) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node) return;
+      if (node.task) {
+        delete node.task;
+      } else {
+        node.task = { checked: false };
+      }
+    });
+  },
+
+  toggleTaskChecked: (nodeId) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node) return;
+      node.task = {
+        ...node.task,
+        checked: !(node.task?.checked ?? false),
+      };
+    });
+  },
+
+  setTaskDueDate: (nodeId, dueDate) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node) return;
+      node.task = {
+        checked: node.task?.checked ?? false,
+        dueDate: dueDate || undefined,
+      };
+    });
+  },
+
+  addAttachment: (nodeId, att) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node) return;
+      const list = node.attachments ?? [];
+      node.attachments = [...list, att];
+    });
+  },
+
+  removeAttachment: (nodeId, attId) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node || !node.attachments) return;
+      const next = node.attachments.filter((a) => a.id !== attId);
+      node.attachments = next.length > 0 ? next : undefined;
+    });
+  },
+
+  setPortalLink: (nodeId, link) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node) return;
+      if (link) {
+        node.portalLink = link;
+      } else {
+        delete node.portalLink;
+      }
+    });
+  },
+
+  startConnecting: (fromId) => set({ connectingFromId: fromId }),
+
+  completeConnection: (toId) => {
+    const { connectingFromId, doc } = get();
+    if (!connectingFromId || !doc || connectingFromId === toId || !doc.nodes[toId]) {
+      set({ connectingFromId: null });
+      return;
+    }
+    const connId = uid('conn');
+    get().mutateDoc((draft) => {
+      if (!draft.connections) draft.connections = {};
+      draft.connections[connId] = {
+        id: connId,
+        fromId: connectingFromId,
+        toId,
+        color: '#6366f1',
+        dashed: true,
+      };
+    });
+    set({ connectingFromId: null, selectedConnectionId: connId, selectedNodeId: null });
+  },
+
+  cancelConnecting: () => set({ connectingFromId: null }),
+
+  updateConnection: (connId, patch) => {
+    get().mutateDoc((draft) => {
+      if (draft.connections?.[connId]) {
+        draft.connections[connId] = { ...draft.connections[connId], ...patch };
+      }
+    });
+  },
+
+  deleteConnection: (connId) => {
+    get().mutateDoc((draft) => {
+      if (draft.connections?.[connId]) {
+        delete draft.connections[connId];
+      }
+    });
+    if (get().selectedConnectionId === connId) {
+      set({ selectedConnectionId: null });
+    }
+  },
+
+  toggleBoundary: (rootNodeId) => {
+    const { doc } = get();
+    if (!doc || !doc.nodes[rootNodeId]) return;
+    const existing = Object.values(doc.boundaries ?? {}).find((b) => b.rootNodeId === rootNodeId);
+    if (existing) {
+      get().deleteBoundary(existing.id);
+      return;
+    }
+    const bId = uid('bnd');
+    get().mutateDoc((draft) => {
+      if (!draft.boundaries) draft.boundaries = {};
+      draft.boundaries[bId] = {
+        id: bId,
+        rootNodeId,
+        shape: 'rounded',
+        color: '#6366f1',
+      };
+    });
+  },
+
+  updateBoundary: (boundaryId, patch) => {
+    get().mutateDoc((draft) => {
+      if (draft.boundaries?.[boundaryId]) {
+        draft.boundaries[boundaryId] = { ...draft.boundaries[boundaryId], ...patch };
+      }
+    });
+  },
+
+  deleteBoundary: (boundaryId) => {
+    get().mutateDoc((draft) => {
+      if (draft.boundaries?.[boundaryId]) {
+        delete draft.boundaries[boundaryId];
+      }
+    });
+  },
+
   deleteNode: (nodeId) => {
     const { doc } = get();
     if (!doc || !doc.nodes[nodeId]) return;
     const node = doc.nodes[nodeId];
-    if (node.parentId === null && !node.isFloating) return; // Never delete primary root
+    if (node.parentId === null && !node.isFloating) return;
 
     const toDelete = new Set<string>();
     const collect = (id: string) => {
@@ -357,6 +616,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       toDelete.forEach((id) => {
         delete draft.nodes[id];
       });
+      if (draft.connections) {
+        Object.values(draft.connections).forEach((c) => {
+          if (toDelete.has(c.fromId) || toDelete.has(c.toId)) {
+            delete draft.connections![c.id];
+          }
+        });
+      }
+      if (draft.boundaries) {
+        Object.values(draft.boundaries).forEach((b) => {
+          if (toDelete.has(b.rootNodeId)) {
+            delete draft.boundaries![b.id];
+          }
+        });
+      }
     });
 
     set({
@@ -379,7 +652,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (nodeId === newParentId) return;
     if (doc.nodes[nodeId].parentId === null && !doc.nodes[nodeId].isFloating) return;
 
-    // Prevent cycles (cannot drop parent inside its own descendant)
     let cursor: string | null = newParentId;
     while (cursor) {
       if (cursor === nodeId) return;
@@ -543,17 +815,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       window.clearTimeout(saveTimer);
       saveTimer = null;
     }
+    const thumbnailSvg = generateThumbnailSvg(doc);
+    await cacheMap(mapId, doc.meta.title, doc, true, thumbnailSvg);
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      set({ saveStatus: 'offline' });
+      return;
+    }
+
     set({ saveStatus: 'saving' });
     try {
-      const thumbnailSvg = generateThumbnailSvg(doc);
       await api.updateMap(mapId, {
         title: doc.meta.title,
         document: doc,
         thumbnailSvg,
       });
+      await markMapClean(mapId);
       set({ saveStatus: 'saved' });
     } catch {
-      set({ saveStatus: 'error' });
+      set({ saveStatus: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error' });
     }
   },
 }));

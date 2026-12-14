@@ -5,11 +5,13 @@ require_once __DIR__ . '/src/Autoload.php';
 
 use MindAtelier\Auth;
 use MindAtelier\Config;
+use MindAtelier\Controllers\AttachmentController;
 use MindAtelier\Controllers\AuthController;
 use MindAtelier\Controllers\FolderController;
 use MindAtelier\Controllers\MapController;
 use MindAtelier\Controllers\SetupController;
 use MindAtelier\Controllers\TagController;
+use MindAtelier\Controllers\TemplateController;
 use MindAtelier\Database;
 use MindAtelier\Http;
 
@@ -111,6 +113,33 @@ try {
     }
     if ($method === 'POST' && preg_match('#^/maps/([a-zA-Z0-9-]+)/restore$#', $path, $m) === 1) {
         MapController::restore($pdo, $user, $m[1]);
+    }
+    if ($method === 'GET' && preg_match('#^/maps/([a-zA-Z0-9-]+)/backlinks$#', $path, $m) === 1) {
+        MapController::backlinks($pdo, $user, $m[1]);
+    }
+
+    // Attachments
+    if ($method === 'POST' && preg_match('#^/maps/([a-zA-Z0-9-]+)/attachments$#', $path, $m) === 1) {
+        AttachmentController::upload($pdo, $user, $m[1]);
+    }
+    if (preg_match('#^/maps/([a-zA-Z0-9-]+)/attachments/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        if ($method === 'GET') {
+            AttachmentController::download($pdo, $user, $m[1], $m[2]);
+        }
+        if ($method === 'DELETE') {
+            AttachmentController::delete($pdo, $user, $m[1], $m[2]);
+        }
+    }
+
+    // Templates
+    if ($method === 'GET' && $path === '/templates') {
+        TemplateController::index($pdo, $user);
+    }
+    if ($method === 'POST' && $path === '/templates') {
+        TemplateController::create($pdo, $user);
+    }
+    if ($method === 'DELETE' && preg_match('#^/templates/([a-zA-Z0-9-]+)$#', $path, $m) === 1) {
+        TemplateController::delete($pdo, $user, $m[1]);
     }
 
     Http::error('Not Found', 404);

@@ -13,6 +13,24 @@ export interface NodeStyle {
   italic?: boolean;
 }
 
+export interface NodeAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  isImage: boolean;
+}
+
+export interface NodeTask {
+  checked: boolean;
+  dueDate?: string;
+}
+
+export interface NodePortalLink {
+  targetMapId: string;
+  targetMapTitle?: string;
+}
+
 export interface MindNode {
   id: string;
   parentId: string | null;
@@ -27,6 +45,27 @@ export interface MindNode {
   collapsed: boolean;
   style: NodeStyle;
   noteMarkdown?: string;
+  icons?: string[];
+  task?: NodeTask;
+  portalLink?: NodePortalLink;
+  attachments?: NodeAttachment[];
+}
+
+export interface MindConnection {
+  id: string;
+  fromId: string;
+  toId: string;
+  label?: string;
+  color?: string;
+  dashed?: boolean;
+}
+
+export interface MindBoundary {
+  id: string;
+  rootNodeId: string;
+  shape: 'rounded' | 'cloud';
+  color: string;
+  label?: string;
 }
 
 export interface MindMapMeta {
@@ -39,6 +78,8 @@ export interface MindMapMeta {
 export interface MindMapDocument {
   meta: MindMapMeta;
   nodes: Record<string, MindNode>;
+  connections?: Record<string, MindConnection>;
+  boundaries?: Record<string, MindBoundary>;
 }
 
 export interface UserPreferences {
@@ -46,6 +87,7 @@ export interface UserPreferences {
   accentColor?: string;
   wheelMode?: 'trackpad' | 'mouse';
   uiDensity?: 'comfortable' | 'compact';
+  tutorialCompleted?: boolean;
 }
 
 export interface UserProfile {
@@ -93,6 +135,25 @@ export interface MapSummary {
 
 export interface MapDetail extends MapSummary {
   document: MindMapDocument;
+}
+
+export interface TemplateItem {
+  id: string;
+  ownerId: string;
+  scope: 'personal' | 'global';
+  category: string;
+  title: string;
+  description: string;
+  document: MindMapDocument | null;
+  thumbnailSvg: string | null;
+  createdAt: number;
+}
+
+export interface BacklinkItem {
+  sourceMapId: string;
+  sourceNodeId: string;
+  title: string;
+  updatedAt: number;
 }
 
 export interface EnvCheck {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace MindAtelier\Controllers;
 
+use MindAtelier\Config;
 use MindAtelier\Database;
 use MindAtelier\Http;
 use PDO;
@@ -140,6 +141,7 @@ final class MapController
         )->execute([$id, $user['id'], $folderId, $title, $docJson, $plainText, $now, $now]);
 
         Database::syncFts($pdo, $id, $title, $plainText);
+        Database::syncMapLinks($pdo, $user['id'], $id, $doc);
 
         $tagIds = [];
         if (!empty($body['tagIds']) && is_array($body['tagIds'])) {
@@ -244,6 +246,9 @@ final class MapController
         )->execute([$folderId, $title, $docJson, $plainText, $thumbnailSvg, $isFavorite, $now, $mapId, $user['id']]);
 
         Database::syncFts($pdo, $mapId, $title, $plainText);
+        if (isset($body['document']) && is_array($body['document'])) {
+            Database::syncMapLinks($pdo, $user['id'], $mapId, $body['document']);
+        }
 
         $tagIds = null;
         if (array_key_exists('tagIds', $body) && is_array($body['tagIds'])) {
@@ -324,6 +329,14 @@ final class MapController
         $permanent = ($_GET['permanent'] ?? '') === '1';
 
         if ($permanent) {
+            $attStmt = $pdo->prepare('SELECT stored_name FROM attachments WHERE map_id = ?');
+            $attStmt->execute([$mapId]);
+            foreach ($attStmt->fetchAll() as $attRow) {
+                $path = Config::uploadsDir() . '/' . basename((string) $attRow['stored_name']);
+                if (is_file($path)) {
+                    @unlink($path);
+                }
+            }
             $pdo->prepare('DELETE FROM maps WHERE id = ? AND owner_id = ?')->execute([$mapId, $user['id']]);
             Database::deleteFts($pdo, $mapId);
             Http::json(['ok' => true, 'permanent' => true]);
@@ -344,6 +357,27 @@ final class MapController
             ->execute([$now, $mapId, $user['id']]);
 
         Http::json(['ok' => true]);
+    }
+
+    public static function backlinks(PDO $pdo, array $user, string $mapId): void
+    {
+        self::findOwnedMap($pdo, $user['id'], $mapId);
+        $stmt = $pdo->prepare(
+            'SELECT l.source_map_id, l.source_node_id, m.title, m.updated_at
+             FROM map_links l
+             INNER JOIN maps m ON m.id = l.source_map_id
+             WHERE l.target_map_id = ? AND m.owner_id = ? AND m.deleted_at IS NULL
+             ORDER BY m.updated_at DESC'
+        );
+        $stmt->execute([$mapId, $user['id']]);
+        $backlinks = array_map(static fn (array $r): array => [
+            'sourceMapId' => (string) $r['source_map_id'],
+            'sourceNodeId' => (string) $r['source_node_id'],
+            'title' => (string) $r['title'],
+            'updatedAt' => (int) $r['updated_at'],
+        ], $stmt->fetchAll());
+
+        Http::json(['backlinks' => $backlinks]);
     }
 
     /**
@@ -471,6 +505,85 @@ final class MapController
                     'm-2' => ['id' => 'm-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => '決定事項', 'collapsed' => false, 'style' => ['bold' => true]],
                     'm-3' => ['id' => 'm-3', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a0', 'text' => '共有メモ', 'collapsed' => false, 'style' => ['bold' => true]],
                     'm-4' => ['id' => 'm-4', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'TODO・担当', 'collapsed' => false, 'style' => ['bold' => true]],
+                ],
+            ];
+        }
+
+        if ($template === 'wbs') {
+            return [
+                'meta' => [
+                    'title' => $title,
+                    'themeId' => 'atelier-light',
+                    'layoutType' => 'mindmap',
+                    'canvasGrid' => 'none',
+                ],
+                'nodes' => [
+                    'node-root' => [
+                        'id' => 'node-root',
+                        'parentId' => null,
+                        'positionMode' => 'auto',
+                        'order' => 'a0',
+                        'text' => $title,
+                        'collapsed' => false,
+                        'style' => ['bold' => true, 'fontSize' => 19],
+                    ],
+                    'w-1' => ['id' => 'w-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'Phase 1: 要件定義', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'w-1a' => ['id' => 'w-1a', 'parentId' => 'w-1', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'スコープ確定', 'collapsed' => false, 'style' => [], 'task' => ['checked' => false]],
+                    'w-2' => ['id' => 'w-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'Phase 2: 設計・開発', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'w-2a' => ['id' => 'w-2a', 'parentId' => 'w-2', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'UI/API 実装', 'collapsed' => false, 'style' => [], 'task' => ['checked' => false]],
+                    'w-3' => ['id' => 'w-3', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'Phase 3: テスト・公開', 'collapsed' => false, 'style' => ['bold' => true]],
+                    'w-3a' => ['id' => 'w-3a', 'parentId' => 'w-3', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'リリース準備', 'collapsed' => false, 'style' => [], 'task' => ['checked' => false]],
+                ],
+            ];
+        }
+
+        if ($template === 'kpt') {
+            return [
+                'meta' => [
+                    'title' => $title,
+                    'themeId' => 'atelier-light',
+                    'layoutType' => 'mindmap',
+                    'canvasGrid' => 'none',
+                ],
+                'nodes' => [
+                    'node-root' => [
+                        'id' => 'node-root',
+                        'parentId' => null,
+                        'positionMode' => 'auto',
+                        'order' => 'a0',
+                        'text' => $title,
+                        'collapsed' => false,
+                        'style' => ['bold' => true, 'fontSize' => 19],
+                    ],
+                    'k-1' => ['id' => 'k-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'Keep（続けること）', 'collapsed' => false, 'style' => ['bold' => true], 'icons' => ['✅']],
+                    'k-2' => ['id' => 'k-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'Problem（課題）', 'collapsed' => false, 'style' => ['bold' => true], 'icons' => ['⚠️']],
+                    'k-3' => ['id' => 'k-3', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'Try（次に試すこと）', 'collapsed' => false, 'style' => ['bold' => true], 'icons' => ['🚀']],
+                ],
+            ];
+        }
+
+        if ($template === 'swot') {
+            return [
+                'meta' => [
+                    'title' => $title,
+                    'themeId' => 'atelier-light',
+                    'layoutType' => 'mindmap',
+                    'canvasGrid' => 'none',
+                ],
+                'nodes' => [
+                    'node-root' => [
+                        'id' => 'node-root',
+                        'parentId' => null,
+                        'positionMode' => 'auto',
+                        'order' => 'a0',
+                        'text' => $title,
+                        'collapsed' => false,
+                        'style' => ['bold' => true, 'fontSize' => 19],
+                    ],
+                    's-1' => ['id' => 's-1', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'Strengths（強み）', 'collapsed' => false, 'style' => ['bold' => true]],
+                    's-2' => ['id' => 's-2', 'parentId' => 'node-root', 'side' => 'right', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'Weaknesses（弱み）', 'collapsed' => false, 'style' => ['bold' => true]],
+                    's-3' => ['id' => 's-3', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a0', 'text' => 'Opportunities（機会）', 'collapsed' => false, 'style' => ['bold' => true]],
+                    's-4' => ['id' => 's-4', 'parentId' => 'node-root', 'side' => 'left', 'positionMode' => 'auto', 'order' => 'a1', 'text' => 'Threats（脅威）', 'collapsed' => false, 'style' => ['bold' => true]],
                 ],
             ];
         }

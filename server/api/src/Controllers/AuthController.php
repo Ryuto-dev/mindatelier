@@ -162,7 +162,7 @@ final class AuthController
     {
         $body = Http::body();
         $current = is_array($user['preferences']) ? $user['preferences'] : [];
-        $allowedKeys = ['appTheme', 'accentColor', 'wheelMode', 'uiDensity'];
+        $allowedKeys = ['appTheme', 'accentColor', 'wheelMode', 'uiDensity', 'tutorialCompleted'];
         foreach ($allowedKeys as $key) {
             if (array_key_exists($key, $body)) {
                 $current[$key] = $body[$key];
