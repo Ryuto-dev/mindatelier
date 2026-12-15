@@ -38,6 +38,7 @@ import {
   Sparkles,
   Sun,
   Timer,
+  Trash2,
   Undo2,
   Vote,
   Workflow,
@@ -206,6 +207,15 @@ export const Editor: React.FC<EditorProps> = ({
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(''), 2400);
   }, []);
+
+  useEffect(() => {
+    if (doc?.meta.title) {
+      document.title = `${doc.meta.title} — ${site.siteName || 'MindAtelier'}`;
+    }
+    return () => {
+      document.title = site.siteName || 'MindAtelier';
+    };
+  }, [doc?.meta.title, site.siteName]);
 
   useEffect(() => {
     let active = true;
@@ -471,9 +481,18 @@ export const Editor: React.FC<EditorProps> = ({
     setChromePopover((cur) => (cur === p ? null : p));
   };
 
+  const handleTrashCurrentMap = useCallback(async () => {
+    if (!doc) return;
+    if (!window.confirm(`「${doc.meta.title}」をゴミ箱へ移動しますか？`)) return;
+    setChromePopover(null);
+    await api.deleteMap(mapId, false);
+    resetStore();
+    onBackHome();
+  }, [doc, mapId, resetStore, onBackHome]);
+
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-white dark:bg-slate-950 text-slate-500">
+      <div className="fixed inset-0 h-[100dvh] w-full flex items-center justify-center bg-white dark:bg-slate-950 text-slate-500">
         <Loader2 className="w-6 h-6 animate-spin mr-2" />
         マップを読み込んでいます...
       </div>
@@ -482,7 +501,7 @@ export const Editor: React.FC<EditorProps> = ({
 
   if (loadError || !doc) {
     return (
-      <div className="h-screen flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6">
+      <div className="fixed inset-0 h-[100dvh] w-full flex flex-col items-center justify-center bg-white dark:bg-slate-950 p-6">
         <p className="text-sm text-rose-600 mb-4">{loadError || 'ドキュメントを開けませんでした。'}</p>
         <button
           type="button"
@@ -510,7 +529,7 @@ export const Editor: React.FC<EditorProps> = ({
 
   return (
     <div
-      className="relative h-screen w-screen overflow-hidden bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+      className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
       onClick={() => setChromePopover(null)}
     >
       {/* Main Workspace */}
@@ -553,613 +572,643 @@ export const Editor: React.FC<EditorProps> = ({
         )}
       </div>
 
-      {/* Island 1: Top-Left Pill */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="absolute top-3.5 left-3.5 z-30 ma-pill rounded-2xl px-2 py-1.5 flex items-center gap-1 max-w-[calc(100vw-28px)]"
-      >
-        {/* Original MindAtelier Emblem (Home) */}
-        <button
-          type="button"
-          onClick={() => void handleGoHome()}
-          className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center text-white shadow-sm hover:opacity-90 transition cursor-pointer shrink-0"
-          title="ホーム（プロジェクト一覧）へ戻る"
+      {/* Responsive Top Chrome Bar (prevents overlap & stays pinned on tablet landscape) */}
+      <header className="fixed top-0 left-0 right-0 z-30 pointer-events-none flex items-start justify-between gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        {/* Island 1: Top-Left Pill */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto ma-pill rounded-2xl px-1.5 lg:px-2 py-1 lg:py-1.5 flex items-center gap-0.5 lg:gap-1 min-w-0 shrink"
         >
-          <svg viewBox="0 0 24 24" className="w-4.5 h-4.5" fill="none">
-            <circle cx="12" cy="12" r="3" fill="currentColor" />
-            <circle cx="5" cy="7" r="1.8" fill="currentColor" opacity="0.9" />
-            <circle cx="19" cy="7" r="1.8" fill="currentColor" opacity="0.9" />
-            <circle cx="5" cy="17" r="1.8" fill="currentColor" opacity="0.9" />
-            <circle cx="19" cy="17" r="1.8" fill="currentColor" opacity="0.9" />
-            <path
-              d="M9.6 10.5L6.5 8.2M14.4 10.5L17.5 8.2M9.6 13.5L6.5 15.8M14.4 13.5L17.5 15.8"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
-
-        {/* Left Menu (...) */}
-        <div className="relative">
+          {/* Original MindAtelier Emblem (Home) */}
           <button
             type="button"
-            onClick={() => togglePopover('leftMenu')}
-            className="w-7 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
-            title="プロジェクトメニュー"
+            onClick={() => void handleGoHome()}
+            className="w-7 h-7 lg:w-8 lg:h-8 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center text-white shadow-sm hover:opacity-90 transition cursor-pointer shrink-0"
+            title="ホーム（プロジェクト一覧）へ戻る"
           >
-            <MoreHorizontal className="w-4 h-4" />
+            <svg viewBox="0 0 24 24" className="w-4 h-4 lg:w-4.5 lg:h-4.5" fill="none">
+              <circle cx="12" cy="12" r="3" fill="currentColor" />
+              <circle cx="5" cy="7" r="1.8" fill="currentColor" opacity="0.9" />
+              <circle cx="19" cy="7" r="1.8" fill="currentColor" opacity="0.9" />
+              <circle cx="5" cy="17" r="1.8" fill="currentColor" opacity="0.9" />
+              <circle cx="19" cy="17" r="1.8" fill="currentColor" opacity="0.9" />
+              <path
+                d="M9.6 10.5L6.5 8.2M14.4 10.5L17.5 8.2M9.6 13.5L6.5 15.8M14.4 13.5L17.5 15.8"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
           </button>
 
-          {chromePopover === 'leftMenu' && (
-            <div className="absolute left-0 top-full mt-2 w-56 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
-              <button
-                type="button"
-                onClick={() => void handleGoHome()}
-                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-              >
-                <Home className="w-3.5 h-3.5" /> ホームへ戻る
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSaveAsTemplate()}
-                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-              >
-                <BookmarkPlus className="w-3.5 h-3.5 text-indigo-500" /> テンプレートとして保存
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setChromePopover(null);
-                  startTutorial();
-                }}
-                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-              >
-                <GraduationCap className="w-3.5 h-3.5 text-blue-500" /> チュートリアルを開始
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setChromePopover(null);
-                  resetAllManualLayouts();
-                }}
-                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> すべて自動整列に戻す
-              </button>
-              <button
-                type="button"
-                onClick={() => setChromePopover('help')}
-                className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-              >
-                <HelpCircle className="w-3.5 h-3.5" /> ショートカット一覧
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Editable Map Title */}
-        <input
-          type="text"
-          readOnly={!canEdit}
-          value={doc.meta.title}
-          onChange={(e) => setTitle(e.target.value)}
-          className="bg-transparent text-sm font-bold px-1.5 py-1 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-32 sm:w-44 truncate"
-        />
-
-        {/* Backlinks Pill */}
-        {backlinks.length > 0 && (
-          <div className="relative">
+          {/* Left Menu (...) */}
+          <div className="relative shrink-0">
             <button
               type="button"
-              onClick={() => togglePopover('backlinks')}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer"
-              title="このマップを参照している他マップ"
+              onClick={() => togglePopover('leftMenu')}
+              className="w-7 h-7 lg:w-7 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+              title="プロジェクトメニュー"
             >
-              <ArrowUpRight className="w-3 h-3" />
-              {backlinks.length}
+              <MoreHorizontal className="w-4 h-4" />
             </button>
-            {chromePopover === 'backlinks' && (
+
+            {chromePopover === 'leftMenu' && (
               <div className="absolute left-0 top-full mt-2 w-56 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
-                <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  被リンク ({backlinks.length})
-                </div>
-                {backlinks.map((bl) => (
-                  <button
-                    key={`${bl.sourceMapId}-${bl.sourceNodeId}`}
-                    type="button"
-                    onClick={() => {
-                      setChromePopover(null);
-                      void handleJumpMap(bl.sourceMapId);
-                    }}
-                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <span className="truncate font-medium">{bl.title}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Cloud Saved / Offline Indicator */}
-        <span
-          className="hidden sm:inline-flex items-center justify-center w-7 h-7 text-slate-400"
-          title={
-            saveStatus === 'saving'
-              ? '保存中...'
-              : saveStatus === 'offline'
-              ? 'オフライン保存済み（接続時に自動同期）'
-              : saveStatus === 'error'
-              ? '保存に失敗しました'
-              : 'クラウド保存済み'
-          }
-        >
-          {saveStatus === 'saving' ? (
-            <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
-          ) : saveStatus === 'offline' ? (
-            <CloudOff className="w-4 h-4 text-amber-500" />
-          ) : saveStatus === 'error' ? (
-            <Cloud className="w-4 h-4 text-rose-500" />
-          ) : (
-            <span className="relative flex items-center justify-center">
-              <Cloud className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-              <Check className="w-2 h-2 text-emerald-500 absolute" />
-            </span>
-          )}
-        </span>
-
-        {/* Theme / Appearance Icon */}
-        <button
-          type="button"
-          onClick={() => {
-            setChromePopover(null);
-            setAppearanceOpen(true);
-          }}
-          className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-indigo-500 dark:text-indigo-400 cursor-pointer"
-          title="テーマ・アピアランス"
-        >
-          <Palette className="w-4 h-4" />
-        </button>
-
-        {/* Search Icon */}
-        <button
-          type="button"
-          onClick={() => {
-            setChromePopover(null);
-            setSearchOpen(true);
-          }}
-          className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-          title="マップ内検索 (Ctrl/⌘ + F)"
-        >
-          <Search className="w-4 h-4" />
-        </button>
-
-        {/* Command Palette Icon */}
-        <button
-          type="button"
-          onClick={() => {
-            setChromePopover(null);
-            setCommandPaletteOpen(true);
-          }}
-          className="hidden sm:flex w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer"
-          title="コマンドパレット (Ctrl/⌘ + K)"
-        >
-          <Command className="w-4 h-4" />
-        </button>
-
-        {isDemoMode() && (
-          <div className="hidden md:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-slate-200 dark:border-slate-700">
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
-              デモ（ブラウザ内のみ保存）
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                resetDemoData();
-                window.location.href = '/';
-              }}
-              className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold cursor-pointer"
-              title="デモデータを初期状態へ戻す"
-            >
-              リセット
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Island 2 & 3: Top-Right Dual Pills */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="absolute top-3.5 right-3.5 z-30 flex items-center gap-2.5"
-      >
-        {/* Top-Right Pill A: Presence / Undo / Redo / Workshop / Comments / Focus */}
-        <div className="hidden sm:flex ma-pill rounded-2xl px-1.5 py-1.5 items-center gap-0.5">
-          {peers.length > 0 && (
-            <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-slate-200 dark:border-slate-700">
-              <div className="flex -space-x-1.5">
-                {peers.slice(0, 4).map((p) => (
-                  <span
-                    key={p.clientId}
-                    style={{ backgroundColor: p.avatarColor }}
-                    title={`${p.userName} (${p.role})`}
-                    className="w-6 h-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-slate-900"
-                  >
-                    {p.userName.slice(0, 1).toUpperCase()}
-                  </span>
-                ))}
-              </div>
-              {webrtcActive && (
-                <span title="WebRTC P2P 直接同期中" className="text-emerald-500">
-                  <Zap className="w-3.5 h-3.5" />
-                </span>
-              )}
-            </div>
-          )}
-
-          {canEdit && (
-            <>
-              <button
-                type="button"
-                disabled={!canUndo && undoLen === 0}
-                onClick={undo}
-                className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-                title="元に戻す (Ctrl/⌘ + Z)"
-              >
-                <Undo2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                disabled={!canRedo && redoLen === 0}
-                onClick={redo}
-                className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-                title="やり直す (Ctrl/⌘ + Shift + Z)"
-              >
-                <Redo2 className="w-4 h-4" />
-              </button>
-
-              {/* Workshop Timer & Live Voting */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => togglePopover('workshop')}
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
-                    chromePopover === 'workshop' || doc.session?.timer || doc.session?.voteSession
-                      ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
-                      : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-                  }`}
-                  title="ワークショップ（タイマー・ライブ投票）"
-                >
-                  <Timer className="w-4 h-4" />
-                </button>
-
-                {chromePopover === 'workshop' && (
-                  <div className="absolute right-0 top-full mt-2 w-60 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs space-y-3">
-                    <div>
-                      <div className="font-bold text-[10px] uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
-                        <Timer className="w-3 h-3" /> ブレストタイマー
-                      </div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {[1, 3, 5, 10].map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => {
-                              startTimer(m * 60, 'ブレインストーミング');
-                              setChromePopover(null);
-                            }}
-                            className="py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500 hover:text-white font-semibold cursor-pointer"
-                          >
-                            {m}分
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-1.5">
-                      <div className="font-bold text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
-                        <Vote className="w-3 h-3" /> ライブ投票 (ドットボーティング)
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          startVoteSession(3, true);
-                          setChromePopover(null);
-                        }}
-                        className="w-full py-1.5 px-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-semibold text-left cursor-pointer"
-                      >
-                        匿名投票を開始（1人 3票）
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          startVoteSession(5, false);
-                          setChromePopover(null);
-                        }}
-                        className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-left cursor-pointer"
-                      >
-                        記名投票を開始（1人 5票）
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-
-          {/* Comments Drawer Toggle */}
-          <button
-            type="button"
-            onClick={() => setCommentDrawerOpen(!commentDrawerOpen)}
-            className={`relative w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
-              commentDrawerOpen
-                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-            }`}
-            title="コメント"
-          >
-            <MessageSquare className="w-4 h-4" />
-            {openCommentCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center">
-                {openCommentCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPresentationOpen(!presentationOpen)}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
-              presentationOpen
-                ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-            }`}
-            title="プレゼンテーション"
-          >
-            <Presentation className="w-4 h-4" />
-          </button>
-
-          {isOwner && (
-            <button
-              type="button"
-              onClick={() => setHistoryOpen(!historyOpen)}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
-                historyOpen
-                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
-                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-              }`}
-              title="バージョン履歴・タイムマシン"
-            >
-              <History className="w-4 h-4" />
-            </button>
-          )}
-
-          {showAiButton && (
-            <button
-              type="button"
-              onClick={() => setAiDrawerOpen(!aiDrawerOpen)}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
-                aiDrawerOpen
-                  ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
-                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-violet-600 dark:text-violet-400'
-              }`}
-              title="Gemini AI アシスタント"
-            >
-              <Sparkles className="w-4 h-4" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={toggleFocusMode}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
-              focusMode
-                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-            }`}
-            title="ディープフォーカスモード (F)"
-          >
-            <Eye className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Top-Right Pill B: Export / Fit / Share / Avatar */}
-        <div className="ma-pill rounded-2xl px-1.5 py-1.5 flex items-center gap-1">
-          {/* Rich Export & Print Popover */}
-          {canExport && (
-            <div className="relative">
-            <button
-              type="button"
-              onClick={() => togglePopover('export')}
-              className="w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-              title="エクスポート・印刷"
-            >
-              <CloudDownload className="w-4 h-4" />
-            </button>
-
-            {chromePopover === 'export' && (
-              <div className="absolute right-0 top-full mt-2 w-60 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
-                <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  画像・印刷
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setChromePopover(null);
-                    const blob = await exportToPngBlob(doc, { scale: 2 });
-                    triggerBlobDownload(`${safeFileBase}.png`, blob);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <FileImage className="w-3.5 h-3.5 text-indigo-500" /> PNG 画像 (高解像度 2x)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChromePopover(null);
-                    const svg = exportToSvgString(doc);
-                    triggerBlobDownload(
-                      `${safeFileBase}.svg`,
-                      new Blob([svg], { type: 'image/svg+xml' })
-                    );
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <FileCode2 className="w-3.5 h-3.5 text-sky-500" /> SVG ベクター (.svg)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChromePopover(null);
-                    setPrintOpen(true);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> 印刷 / PDF 保存
-                </button>
-
-                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  テキスト・アーカイブ
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChromePopover(null);
-                    triggerBlobDownload(
-                      `${safeFileBase}.md`,
-                      new Blob([exportToMarkdown(doc)], { type: 'text/markdown' })
-                    );
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5 text-blue-500" /> Markdown (.md)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChromePopover(null);
-                    triggerBlobDownload(
-                      `${safeFileBase}.mmd`,
-                      new Blob([exportToMermaid(doc)], { type: 'text/plain' })
-                    );
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Workflow className="w-3.5 h-3.5 text-pink-500" /> Mermaid 記法 (.mmd)
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setChromePopover(null);
-                    const blob = await exportToPortableZip(doc, mapId);
-                    triggerBlobDownload(`${safeFileBase}.matelier.zip`, blob);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Archive className="w-3.5 h-3.5 text-amber-500" /> パッケージ (.matelier.zip)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChromePopover(null);
-                    triggerBlobDownload(
-                      `${safeFileBase}.matelier.json`,
-                      new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
-                    );
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <FileCode2 className="w-3.5 h-3.5 text-emerald-500" /> JSON (.matelier.json)
-                </button>
-              </div>
-            )}
-          </div>
-          )}
-
-          {/* Quick Fit View */}
-          <button
-            type="button"
-            onClick={() => canvasControlsRef.current?.fitView()}
-            className="hidden sm:flex w-8 h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
-            title="全体フィット (Ctrl/⌘ + Shift + H)"
-          >
-            <Maximize2 className="w-4 h-4" />
-          </button>
-
-          {/* Primary Blue Share Button or Shared Role Badge */}
-          {isOwner ? (
-            <button
-              type="button"
-              onClick={() => {
-                setChromePopover(null);
-                setShareTab('share');
-                setShareModalOpen(true);
-              }}
-              className="h-8 px-3 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-            >
-              <Share2 className="w-3.5 h-3.5 sm:hidden" />
-              <span>共有する</span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-80" />
-            </button>
-          ) : (
-            <span className="h-8 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center text-slate-600 dark:text-slate-300">
-              {permission === 'editor'
-                ? '共同編集'
-                : permission === 'commenter'
-                ? 'コメント・投票'
-                : '閲覧専用'}
-            </span>
-          )}
-
-          {/* User Avatar Circle */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => togglePopover('avatar')}
-              style={{ backgroundColor: user.avatarColor || '#334155' }}
-              className="w-8 h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shadow-sm hover:opacity-90 cursor-pointer ml-0.5"
-              title={user.name}
-            >
-              {user.name.slice(0, 1).toUpperCase()}
-            </button>
-
-            {chromePopover === 'avatar' && (
-              <div className="absolute right-0 top-full mt-2 w-52 py-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
-                <div className="px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800">
-                  <div className="font-bold truncate">{user.name}</div>
-                  <div className="text-[11px] text-slate-400 truncate">{user.email}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSetAppThemeWithMapSync(appTheme === 'dark' ? 'light' : 'dark');
-                    setChromePopover(null);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 mt-1 cursor-pointer"
-                >
-                  {appTheme === 'dark' ? (
-                    <>
-                      <Sun className="w-3.5 h-3.5" /> ライトモードに切替
-                    </>
-                  ) : (
-                    <>
-                      <Moon className="w-3.5 h-3.5" /> ダークモードに切替
-                    </>
-                  )}
-                </button>
                 <button
                   type="button"
                   onClick={() => void handleGoHome()}
                   className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
                 >
-                  <Home className="w-3.5 h-3.5" /> ダッシュボードへ
+                  <Home className="w-3.5 h-3.5" /> ホームへ戻る
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveAsTemplate()}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5 text-indigo-500" /> テンプレートとして保存
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChromePopover(null);
+                    startTutorial();
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-blue-500" /> チュートリアルを開始
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChromePopover(null);
+                    resetAllManualLayouts();
+                  }}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> すべて自動整列に戻す
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChromePopover('help')}
+                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" /> ショートカット一覧
+                </button>
+                {isDemoMode() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDemoData();
+                      window.location.href = '/';
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> デモデータをリセット
+                  </button>
+                )}
+                {isOwner && (
+                  <>
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    <button
+                      type="button"
+                      onClick={() => void handleTrashCurrentMap()}
+                      className="w-full px-3.5 py-2 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> ゴミ箱へ移動
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
+
+          {/* Editable Map Title */}
+          <input
+            type="text"
+            readOnly={!canEdit}
+            value={doc.meta.title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="bg-transparent text-xs lg:text-sm font-bold px-1.5 py-1 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 w-24 sm:w-32 lg:w-44 min-w-0 truncate"
+          />
+
+          {/* Backlinks Pill */}
+          {backlinks.length > 0 && (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => togglePopover('backlinks')}
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 text-[11px] font-semibold cursor-pointer"
+                title="このマップを参照している他マップ"
+              >
+                <ArrowUpRight className="w-3 h-3" />
+                {backlinks.length}
+              </button>
+              {chromePopover === 'backlinks' && (
+                <div className="absolute left-0 top-full mt-2 w-56 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+                  <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    被リンク ({backlinks.length})
+                  </div>
+                  {backlinks.map((bl) => (
+                    <button
+                      key={`${bl.sourceMapId}-${bl.sourceNodeId}`}
+                      type="button"
+                      onClick={() => {
+                        setChromePopover(null);
+                        void handleJumpMap(bl.sourceMapId);
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="truncate font-medium">{bl.title}</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Cloud Saved / Offline Indicator */}
+          <span
+            className="hidden sm:inline-flex items-center justify-center w-6 h-7 lg:w-7 text-slate-400 shrink-0"
+            title={
+              saveStatus === 'saving'
+                ? '保存中...'
+                : saveStatus === 'offline'
+                ? 'オフライン保存済み（接続時に自動同期）'
+                : saveStatus === 'error'
+                ? '保存に失敗しました'
+                : 'クラウド保存済み'
+            }
+          >
+            {saveStatus === 'saving' ? (
+              <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+            ) : saveStatus === 'offline' ? (
+              <CloudOff className="w-4 h-4 text-amber-500" />
+            ) : saveStatus === 'error' ? (
+              <Cloud className="w-4 h-4 text-rose-500" />
+            ) : (
+              <span className="relative flex items-center justify-center">
+                <Cloud className="w-4 h-4 text-slate-400 dark:text-slate-500" />
+                <Check className="w-2 h-2 text-emerald-500 absolute" />
+              </span>
+            )}
+          </span>
+
+          {/* Theme / Appearance Icon */}
+          <button
+            type="button"
+            onClick={() => {
+              setChromePopover(null);
+              setAppearanceOpen(true);
+            }}
+            className="w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-indigo-500 dark:text-indigo-400 cursor-pointer shrink-0"
+            title="テーマ・アピアランス"
+          >
+            <Palette className="w-4 h-4" />
+          </button>
+
+          {/* Search Icon */}
+          <button
+            type="button"
+            onClick={() => {
+              setChromePopover(null);
+              setSearchOpen(true);
+            }}
+            className="w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+            title="マップ内検索 (Ctrl/⌘ + F)"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          {/* Command Palette Icon */}
+          <button
+            type="button"
+            onClick={() => {
+              setChromePopover(null);
+              setCommandPaletteOpen(true);
+            }}
+            className="hidden sm:flex w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center text-slate-500 dark:text-slate-400 cursor-pointer shrink-0"
+            title="コマンドパレット (Ctrl/⌘ + K)"
+          >
+            <Command className="w-4 h-4" />
+          </button>
+
+          {isDemoMode() && (
+            <div className="hidden lg:flex items-center gap-1.5 pl-1.5 ml-0.5 border-l border-slate-200 dark:border-slate-700 shrink-0">
+              <span className="xl:hidden px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                デモ
+              </span>
+              <span className="hidden xl:inline px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                デモ（ブラウザ内のみ保存）
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  resetDemoData();
+                  window.location.href = '/';
+                }}
+                className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-semibold cursor-pointer whitespace-nowrap"
+                title="デモデータを初期状態へ戻す"
+              >
+                リセット
+              </button>
+            </div>
+          )}
         </div>
-      </div>
+
+        {/* Island 2 & 3: Top-Right Dual Pills */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto shrink-0 flex items-center gap-1.5 lg:gap-2.5"
+        >
+          {/* Top-Right Pill A: Presence / Undo / Redo / Workshop / Comments / Focus */}
+          <div className="hidden sm:flex ma-pill rounded-2xl px-1 lg:px-1.5 py-1 lg:py-1.5 items-center gap-0.5">
+            {peers.length > 0 && (
+              <div className="flex items-center gap-1 pr-1.5 mr-1 border-r border-slate-200 dark:border-slate-700">
+                <div className="flex -space-x-1.5">
+                  {peers.slice(0, 4).map((p) => (
+                    <span
+                      key={p.clientId}
+                      style={{ backgroundColor: p.avatarColor }}
+                      title={`${p.userName} (${p.role})`}
+                      className="w-6 h-6 rounded-full text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-slate-900"
+                    >
+                      {p.userName.slice(0, 1).toUpperCase()}
+                    </span>
+                  ))}
+                </div>
+                {webrtcActive && (
+                  <span title="WebRTC P2P 直接同期中" className="text-emerald-500">
+                    <Zap className="w-3.5 h-3.5" />
+                  </span>
+                )}
+              </div>
+            )}
+
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  disabled={!canUndo && undoLen === 0}
+                  onClick={undo}
+                  className="w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                  title="元に戻す (Ctrl/⌘ + Z)"
+                >
+                  <Undo2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canRedo && redoLen === 0}
+                  onClick={redo}
+                  className="w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                  title="やり直す (Ctrl/⌘ + Shift + Z)"
+                >
+                  <Redo2 className="w-4 h-4" />
+                </button>
+
+                {/* Workshop Timer & Live Voting */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => togglePopover('workshop')}
+                    className={`w-7 h-7 lg:w-8 lg:h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                      chromePopover === 'workshop' || doc.session?.timer || doc.session?.voteSession
+                        ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    }`}
+                    title="ワークショップ（タイマー・ライブ投票）"
+                  >
+                    <Timer className="w-4 h-4" />
+                  </button>
+
+                  {chromePopover === 'workshop' && (
+                    <div className="absolute right-0 top-full mt-2 w-60 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs space-y-3">
+                      <div>
+                        <div className="font-bold text-[10px] uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
+                          <Timer className="w-3 h-3" /> ブレストタイマー
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {[1, 3, 5, 10].map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => {
+                                startTimer(m * 60, 'ブレインストーミング');
+                                setChromePopover(null);
+                              }}
+                              className="py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-blue-500 hover:text-white font-semibold cursor-pointer"
+                            >
+                              {m}分
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-1.5">
+                        <div className="font-bold text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                          <Vote className="w-3 h-3" /> ライブ投票 (ドットボーティング)
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            startVoteSession(3, true);
+                            setChromePopover(null);
+                          }}
+                          className="w-full py-1.5 px-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-semibold text-left cursor-pointer"
+                        >
+                          匿名投票を開始（1人 3票）
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            startVoteSession(5, false);
+                            setChromePopover(null);
+                          }}
+                          className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-left cursor-pointer"
+                        >
+                          記名投票を開始（1人 5票）
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Comments Drawer Toggle */}
+            <button
+              type="button"
+              onClick={() => setCommentDrawerOpen(!commentDrawerOpen)}
+              className={`relative w-7 h-7 lg:w-8 lg:h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                commentDrawerOpen
+                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+              }`}
+              title="コメント"
+            >
+              <MessageSquare className="w-4 h-4" />
+              {openCommentCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold flex items-center justify-center">
+                  {openCommentCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPresentationOpen(!presentationOpen)}
+              className={`w-7 h-7 lg:w-8 lg:h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                presentationOpen
+                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+              }`}
+              title="プレゼンテーション"
+            >
+              <Presentation className="w-4 h-4" />
+            </button>
+
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(!historyOpen)}
+                className={`w-7 h-7 lg:w-8 lg:h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                  historyOpen
+                    ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-400'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                }`}
+                title="バージョン履歴・タイムマシン"
+              >
+                <History className="w-4 h-4" />
+              </button>
+            )}
+
+            {showAiButton && (
+              <button
+                type="button"
+                onClick={() => setAiDrawerOpen(!aiDrawerOpen)}
+                className={`w-7 h-7 lg:w-8 lg:h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                  aiDrawerOpen
+                    ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-violet-600 dark:text-violet-400'
+                }`}
+                title="Gemini AI アシスタント"
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleFocusMode}
+              className={`w-7 h-7 lg:w-8 lg:h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                focusMode
+                  ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+              }`}
+              title="ディープフォーカスモード (F)"
+            >
+              <Eye className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Top-Right Pill B: Export / Fit / Share / Avatar */}
+          <div className="ma-pill rounded-2xl px-1 lg:px-1.5 py-1 lg:py-1.5 flex items-center gap-0.5 lg:gap-1">
+            {/* Rich Export & Print Popover */}
+            {canExport && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => togglePopover('export')}
+                  className="w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+                  title="エクスポート・印刷"
+                >
+                  <CloudDownload className="w-4 h-4" />
+                </button>
+
+                {chromePopover === 'export' && (
+                  <div className="absolute right-0 top-full mt-2 w-60 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+                    <div className="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      画像・印刷
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setChromePopover(null);
+                        const blob = await exportToPngBlob(doc, { scale: 2 });
+                        triggerBlobDownload(`${safeFileBase}.png`, blob);
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <FileImage className="w-3.5 h-3.5 text-indigo-500" /> PNG 画像 (高解像度 2x)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChromePopover(null);
+                        const svg = exportToSvgString(doc);
+                        triggerBlobDownload(
+                          `${safeFileBase}.svg`,
+                          new Blob([svg], { type: 'image/svg+xml' })
+                        );
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-sky-500" /> SVG ベクター (.svg)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChromePopover(null);
+                        setPrintOpen(true);
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" /> 印刷 / PDF 保存
+                    </button>
+
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    <div className="px-3.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      テキスト・アーカイブ
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChromePopover(null);
+                        triggerBlobDownload(
+                          `${safeFileBase}.md`,
+                          new Blob([exportToMarkdown(doc)], { type: 'text/markdown' })
+                        );
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-blue-500" /> Markdown (.md)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChromePopover(null);
+                        triggerBlobDownload(
+                          `${safeFileBase}.mmd`,
+                          new Blob([exportToMermaid(doc)], { type: 'text/plain' })
+                        );
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Workflow className="w-3.5 h-3.5 text-pink-500" /> Mermaid 記法 (.mmd)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setChromePopover(null);
+                        const blob = await exportToPortableZip(doc, mapId);
+                        triggerBlobDownload(`${safeFileBase}.matelier.zip`, blob);
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Archive className="w-3.5 h-3.5 text-amber-500" /> パッケージ (.matelier.zip)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChromePopover(null);
+                        triggerBlobDownload(
+                          `${safeFileBase}.matelier.json`,
+                          new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' })
+                        );
+                      }}
+                      className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-emerald-500" /> JSON (.matelier.json)
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Quick Fit View */}
+            <button
+              type="button"
+              onClick={() => canvasControlsRef.current?.fitView()}
+              className="hidden sm:flex w-7 h-7 lg:w-8 lg:h-8 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+              title="全体フィット (Ctrl/⌘ + Shift + H)"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+
+            {/* Primary Blue Share Button or Shared Role Badge */}
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setChromePopover(null);
+                  setShareTab('share');
+                  setShareModalOpen(true);
+                }}
+                className="h-7 lg:h-8 px-2.5 lg:px-3 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-semibold flex items-center gap-1 shadow-sm transition cursor-pointer whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5 lg:hidden" />
+                <span>共有する</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-80 hidden lg:inline" />
+              </button>
+            ) : (
+              <span className="h-7 lg:h-8 px-2.5 lg:px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                {permission === 'editor'
+                  ? '共同編集'
+                  : permission === 'commenter'
+                  ? 'コメント・投票'
+                  : '閲覧専用'}
+              </span>
+            )}
+
+            {/* User Avatar Circle */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => togglePopover('avatar')}
+                style={{ backgroundColor: user.avatarColor || '#334155' }}
+                className="w-7 h-7 lg:w-8 lg:h-8 rounded-full text-white text-xs font-bold flex items-center justify-center shadow-sm hover:opacity-90 cursor-pointer ml-0.5"
+                title={user.name}
+              >
+                {user.name.slice(0, 1).toUpperCase()}
+              </button>
+
+              {chromePopover === 'avatar' && (
+                <div className="absolute right-0 top-full mt-2 w-52 py-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+                  <div className="px-3.5 py-1.5 border-b border-slate-100 dark:border-slate-800">
+                    <div className="font-bold truncate">{user.name}</div>
+                    <div className="text-[11px] text-slate-400 truncate">{user.email}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSetAppThemeWithMapSync(appTheme === 'dark' ? 'light' : 'dark');
+                      setChromePopover(null);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 mt-1 cursor-pointer"
+                  >
+                    {appTheme === 'dark' ? (
+                      <>
+                        <Sun className="w-3.5 h-3.5" /> ライトモードに切替
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="w-3.5 h-3.5" /> ダークモードに切替
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoHome()}
+                    className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Home className="w-3.5 h-3.5" /> ダッシュボードへ
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
 
       {/* Island 4: Bottom-Right Floating Pill */}
       <div
@@ -1392,7 +1441,9 @@ export const Editor: React.FC<EditorProps> = ({
             <div className="flex justify-between"><span>サブツリー開閉</span><kbd className="font-mono">Space</kbd></div>
             <div className="flex justify-between"><span>空間ナビ移動</span><kbd className="font-mono">↑ ↓ ← →</kbd></div>
             <div className="flex justify-between"><span>フローティング追加</span><kbd className="font-mono">余白ダブルクリック</kbd></div>
-            <div className="flex justify-between"><span>自由位置へ移動</span><kbd className="font-mono">ノードを空白へD&D</kbd></div>
+            <div className="flex justify-between"><span>自由位置へ移動</span><kbd className="font-mono">「...」→ 自動整列OFF後にD&amp;D</kbd></div>
+            <div className="flex justify-between"><span>複数ノード選択</span><kbd className="font-mono">Shift+クリック / Shift+D&amp;D</kbd></div>
+            <div className="flex justify-between"><span>関連線に中継点追加</span><kbd className="font-mono">線上をダブルクリック</kbd></div>
             <div className="flex justify-between"><span>コマンドパレット</span><kbd className="font-mono">Ctrl/⌘ + K</kbd></div>
             <div className="flex justify-between"><span>アウトライン切替</span><kbd className="font-mono">Ctrl/⌘ + \</kbd></div>
             <div className="flex justify-between"><span>中心へ戻る / 全体表示</span><kbd className="font-mono">F6 / ⌘⇧H</kbd></div>

@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { api } from '../api/client';
-import type { MindMapDocument } from '../types/mindmap';
+import type { ConnectionMarkerShape, MindMapDocument } from '../types/mindmap';
 import { buildSafeHierarchy, computeLayout } from './layout';
 import { getThemeById } from './themes';
 
@@ -119,23 +119,54 @@ export function exportToSvgString(
     )
     .join('');
 
+  const markerDefs: string[] = [];
+  const seenMarkerKeys = new Set<string>();
+  const ensureMarker = (shape: ConnectionMarkerShape, color: string): string | null => {
+    if (shape === 'none') return null;
+    const safeColor = color.replace(/[^#a-zA-Z0-9]/g, '') || '#94a3b8';
+    const key = `ma-mk-${shape}-${safeColor.replace('#', '')}`;
+    if (seenMarkerKeys.has(key)) return key;
+    seenMarkerKeys.add(key);
+
+    let inner = '';
+    if (shape === 'arrow') {
+      inner = `<path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="${safeColor}"/>`;
+    } else if (shape === 'open-arrow') {
+      inner = `<path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5" fill="none" stroke="${safeColor}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`;
+    } else if (shape === 'circle') {
+      inner = `<circle cx="5" cy="5" r="3.1" fill="${safeColor}"/>`;
+    } else if (shape === 'diamond') {
+      inner = `<path d="M 5 1 L 9 5 L 5 9 L 1 5 z" fill="${safeColor}"/>`;
+    } else if (shape === 'bar') {
+      inner = `<line x1="7" y1="1.5" x2="7" y2="8.5" stroke="${safeColor}" stroke-width="1.8" stroke-linecap="round"/>`;
+    }
+    const refX = shape === 'circle' || shape === 'diamond' ? '5' : shape === 'bar' ? '7' : '8.5';
+    markerDefs.push(
+      `<marker id="${key}" viewBox="0 0 10 10" refX="${refX}" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">${inner}</marker>`
+    );
+    return key;
+  };
+
   const connectionParts = layout.connections
     .map((c) => {
+      const mStart = ensureMarker(c.startMarker, c.color);
+      const mEnd = ensureMarker(c.endMarker, c.color);
       const lbl = c.label
         ? `<text x="${c.midX.toFixed(1)}" y="${(c.midY - 6).toFixed(
             1
-          )}" text-anchor="middle" fill="${c.color}" font-size="11" font-weight="600">${escapeXml(
+          )}" text-anchor="middle" fill="${c.color}" font-size="10.5" font-weight="600">${escapeXml(
             c.label
           )}</text>`
         : '';
-      return `<path d="${c.d}" fill="none" stroke="${c.color}" stroke-width="2" ${
-        c.dashed ? 'stroke-dasharray="6 4"' : ''
-      } marker-end="url(#ma-arrow)"/><circle cx="${c.midX.toFixed(1)}" cy="${c.midY.toFixed(
-        1
-      )}" r="2" fill="${c.color}"/>${lbl}`;
+      return `<path d="${c.d}" fill="none" stroke="${c.color}" stroke-width="1.35" stroke-opacity="0.78" ${
+        c.dashed ? 'stroke-dasharray="4 3"' : ''
+      } ${mStart ? `marker-start="url(#${mStart})"` : ''} ${
+        mEnd ? `marker-end="url(#${mEnd})"` : ''
+      }/>${lbl}`;
     })
     .join('');
 
+  const hasConnections = layout.connections.length > 0;
   const nodeParts = Array.from(layout.nodes.values())
     .map((ln) => {
       const n = doc.nodes[ln.id];
@@ -158,11 +189,21 @@ export function exportToSvgString(
         )}" height="${ln.height.toFixed(1)}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
       } else if (shape === 'underline') {
         const stroke = n.style.borderColor ?? ln.branchColor;
-        rectEl = `<line x1="${x.toFixed(1)}" y1="${(y + ln.height).toFixed(
+        const backing =
+          !options.transparent && hasConnections
+            ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${ln.width.toFixed(
+                1
+              )}" height="${ln.height.toFixed(1)}" rx="4" fill="${theme.canvasBg}" fill-opacity="0.92"/>`
+            : '';
+        rectEl = `${backing}<line x1="${x.toFixed(1)}" y1="${(y + ln.height).toFixed(
           1
         )}" x2="${(x + ln.width).toFixed(1)}" y2="${(y + ln.height).toFixed(
           1
         )}" stroke="${stroke}" stroke-width="2.2"/>`;
+      } else if (isBorderless && !options.transparent && hasConnections) {
+        rectEl = `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${ln.width.toFixed(
+          1
+        )}" height="${ln.height.toFixed(1)}" rx="8" fill="${theme.canvasBg}" fill-opacity="0.92"/>`;
       }
 
       const textColor = n.style.textColor ?? (isRoot ? theme.rootText : theme.nodeText);
@@ -185,15 +226,13 @@ export function exportToSvgString(
     h
   )}" font-family="Inter, 'Noto Sans JP', -apple-system, sans-serif">
   <defs>
-    <marker id="ma-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1"/>
-    </marker>
+    ${markerDefs.join('')}
   </defs>
   ${bgRect}
   ${boundaryParts}
+  ${connectionParts}
   ${edgeParts}
   ${junctionParts}
-  ${connectionParts}
   ${nodeParts}
 </svg>`;
 }

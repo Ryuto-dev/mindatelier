@@ -18,7 +18,11 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onFocusNode }) => {
   const matches = useMemo(() => {
     if (!doc || !query.trim()) return [];
     const q = query.trim().toLowerCase();
-    return Object.values(doc.nodes).filter((n) => n.text.toLowerCase().includes(q));
+    return Object.values(doc.nodes).filter(
+      (n) =>
+        n.text.toLowerCase().includes(q) ||
+        (n.noteMarkdown ?? '').toLowerCase().includes(q)
+    );
   }, [doc, query]);
 
   if (!open) return null;

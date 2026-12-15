@@ -13,7 +13,6 @@ import {
   Paintbrush,
   Paperclip,
   Plus,
-  RotateCcw,
   Smile,
   Sparkles,
   Spline,
@@ -24,7 +23,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { LayoutNode } from '../engine/layout';
-import { useEditorStore } from '../store/useEditorStore';
+import { findPrimaryRootId, useEditorStore } from '../store/useEditorStore';
 import type { MapSummary, NodeShape } from '../types/mindmap';
 
 interface FloatingToolbarProps {
@@ -46,7 +45,18 @@ const NODE_COLORS = [
 
 const TEXT_COLORS = ['#0f172a', '#2563eb', '#7c3aed', '#059669', '#d97706', '#e11d48', '#ffffff'];
 
-const BOUNDARY_COLORS = ['#6366f1', '#2563eb', '#10b981', '#f59e0b', '#ec4899'];
+const BOUNDARY_COLORS = [
+  '#6366f1',
+  '#2563eb',
+  '#0ea5e9',
+  '#10b981',
+  '#84cc16',
+  '#f59e0b',
+  '#f97316',
+  '#ef4444',
+  '#ec4899',
+  '#8b5cf6',
+];
 
 const QUICK_ICONS = [
   '⭐', '🔥', '💡', '✅', '⚠️', '🚩', '📌', '📝',
@@ -82,13 +92,16 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   const setPortalLink = useEditorStore((s) => s.setPortalLink);
   const startConnecting = useEditorStore((s) => s.startConnecting);
   const toggleBoundary = useEditorStore((s) => s.toggleBoundary);
+  const startBoundaryPickMode = useEditorStore((s) => s.startBoundaryPickMode);
   const updateBoundary = useEditorStore((s) => s.updateBoundary);
   const toggleCollapse = useEditorStore((s) => s.toggleCollapse);
-  const resetNodeLayout = useEditorStore((s) => s.resetNodeLayout);
+  const setNodePositionMode = useEditorStore((s) => s.setNodePositionMode);
   const deleteNode = useEditorStore((s) => s.deleteNode);
   const setCommandPaletteOpen = useEditorStore((s) => s.setCommandPaletteOpen);
   const comments = useEditorStore((s) => s.comments);
   const setCommentDrawerOpen = useEditorStore((s) => s.setCommentDrawerOpen);
+  const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
+  const boundaryPickMode = useEditorStore((s) => s.boundaryPickMode);
 
   const [popover, setPopover] = useState<ActivePopover>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -111,12 +124,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     }
   }, [popover, mapId]);
 
-  if (!doc || !node) return null;
+  if (!doc || !node || selectedNodeIds.length > 1 || boundaryPickMode) return null;
 
-  const isPrimaryRoot = node.parentId === null && !node.isFloating;
+  const isPrimaryRoot = node.id === findPrimaryRootId(doc);
   const hasChildren = Object.values(doc.nodes).some((n) => n.parentId === node.id);
   const existingBoundary = Object.values(doc.boundaries ?? {}).find(
-    (b) => b.rootNodeId === node.id
+    (b) => b.rootNodeId === node.id || b.nodeIds?.includes(node.id)
   );
 
   const screenX = layoutNode.x * camera.zoom + camera.x;
@@ -130,9 +143,12 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
   );
   const placeBelow = screenTopY < 118;
   const top = placeBelow ? screenBottomY + 46 : screenTopY - 60;
+  const clampedTop = Math.max(66, Math.min(viewportRect.height - 70, top));
+  const popoverPosClass = clampedTop < 280 ? 'top-full mt-2.5' : 'bottom-full mb-2.5';
 
   const currentFontSize = node.style.fontSize ?? (layoutNode.depth === 0 ? 19 : 13.5);
   const hasNote = Boolean(node.noteMarkdown?.trim());
+  const isAutoLayout = node.positionMode !== 'manual';
 
   const togglePopover = (next: ActivePopover) => {
     setPopover((cur) => (cur === next ? null : next));
@@ -157,7 +173,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
     <div
       style={{
         left: `${clampedX}px`,
-        top: `${Math.max(66, Math.min(viewportRect.height - 70, top))}px`,
+        top: `${clampedTop}px`,
         transform: 'translateX(-50%)',
       }}
       onPointerDown={(e) => e.stopPropagation()}
@@ -193,7 +209,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'style' && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 w-64 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-3">
+          <div className={`absolute left-1/2 -translate-x-1/2 ${popoverPosClass} w-64 p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-3`}>
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
                 背景カラー
@@ -242,8 +258,8 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                 ))}
               </div>
             </div>
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5">
-              <div className="flex items-center justify-between mb-1.5">
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-2.5 space-y-2">
+              <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   グループ境界線
                 </span>
@@ -256,11 +272,24 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  {existingBoundary ? '解除' : '囲む'}
+                  {existingBoundary ? '解除' : 'この枝を囲む'}
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPopover(null);
+                  startBoundaryPickMode(node.id);
+                }}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950 text-[11px] font-semibold cursor-pointer"
+              >
+                複数ノードを選んで囲む...
+              </button>
+              <div className="text-[10px] text-slate-400 leading-tight">
+                ※ Shift+クリック / Shift+ドラッグでも複数選択可
+              </div>
               {existingBoundary && (
-                <div className="space-y-2">
+                <div className="space-y-2 pt-1">
                   <input
                     type="text"
                     value={existingBoundary.label ?? ''}
@@ -268,7 +297,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
                     placeholder="境界ラベル（任意）"
                     className="w-full px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
                   />
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1 flex-wrap">
                     {BOUNDARY_COLORS.map((bc) => (
                       <button
                         key={bc}
@@ -313,7 +342,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'text' && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 w-56 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-3">
+          <div className={`absolute left-1/2 -translate-x-1/2 ${popoverPosClass} w-56 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-3`}>
             <div className="flex items-center justify-between gap-1">
               <div className="flex items-center gap-1">
                 <button
@@ -406,7 +435,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'icons' && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 w-64 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40">
+          <div className={`absolute left-1/2 -translate-x-1/2 ${popoverPosClass} w-64 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40`}>
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
               アイコン・絵文字（クリックで切替）
             </div>
@@ -455,7 +484,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'task' && node.task && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 w-52 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-2.5 text-xs">
+          <div className={`absolute left-1/2 -translate-x-1/2 ${popoverPosClass} w-52 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-2.5 text-xs`}>
             <div className="font-bold text-[11px] text-slate-500">タスク設定</div>
             <div>
               <label className="block text-[10px] text-slate-400 mb-1">期限（任意）</label>
@@ -502,7 +531,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'attach' && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 w-64 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-2.5 text-xs">
+          <div className={`absolute left-1/2 -translate-x-1/2 ${popoverPosClass} w-64 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-2.5 text-xs`}>
             <button
               type="button"
               disabled={uploading}
@@ -557,7 +586,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'note' && (
-          <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-2.5 w-72 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40">
+          <div className={`absolute left-1/2 -translate-x-1/2 ${popoverPosClass} w-72 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40`}>
             <div className="text-[11px] font-bold text-slate-500 mb-1.5 flex items-center justify-between">
               <span>ノードノート</span>
               <span className="text-[10px] font-normal text-slate-400">Markdown対応</span>
@@ -606,7 +635,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'portal' && (
-          <div className="absolute right-0 bottom-full mb-2.5 w-64 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-2 text-xs">
+          <div className={`absolute right-0 ${popoverPosClass} w-64 p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 space-y-2 text-xs`}>
             <div className="flex items-center justify-between">
               <span className="font-bold text-[11px] text-slate-500">マップ間リンク</span>
               {node.portalLink && (
@@ -693,7 +722,7 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
         </button>
 
         {popover === 'more' && (
-          <div className="absolute right-0 bottom-full mb-2.5 w-48 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs">
+          <div className={`absolute right-0 ${popoverPosClass} w-56 py-1.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 text-xs`}>
             <button
               type="button"
               onClick={() => {
@@ -733,7 +762,19 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
             >
               <SquareDashed className="w-3.5 h-3.5" />
-              {existingBoundary ? '境界線を解除' : '境界線で囲む'}
+              {existingBoundary ? '境界線を解除' : 'この枝を境界線で囲む'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPopover(null);
+                startBoundaryPickMode(node.id);
+              }}
+              className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-indigo-600 dark:text-indigo-400 font-medium cursor-pointer"
+            >
+              <SquareDashed className="w-3.5 h-3.5" />
+              複数ノードを選んで囲む...
             </button>
 
             {hasChildren && (
@@ -749,17 +790,31 @@ export const FloatingToolbar: React.FC<FloatingToolbarProps> = ({
               </button>
             )}
 
-            {node.positionMode === 'manual' && !node.isFloating && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPopover(null);
-                  resetNodeLayout(node.id);
-                }}
-                className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> 自動整列に戻す
-              </button>
+            {!isPrimaryRoot && !node.isFloating && (
+              <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-slate-100 dark:border-slate-800 mt-1 pt-2">
+                <div>
+                  <div className="font-semibold text-slate-700 dark:text-slate-200">自動整列</div>
+                  <div className="text-[10px] text-slate-400">
+                    {isAutoLayout ? 'ON（整列優先）' : 'OFF（自由ドラッグ配置）'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isAutoLayout}
+                  aria-label="自動整列"
+                  onClick={() => setNodePositionMode(node.id, isAutoLayout ? 'manual' : 'auto')}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    isAutoLayout ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                      isAutoLayout ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
             )}
 
             {!isPrimaryRoot && (

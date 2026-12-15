@@ -48,6 +48,19 @@ function uid(prefix = 'n'): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+export function findPrimaryRootId(doc: MindMapDocument): string | null {
+  if (doc.nodes['node-root']) return 'node-root';
+  const nonFloatingRoot = Object.values(doc.nodes).find(
+    (n) => n.parentId === null && !n.isFloating
+  );
+  if (nonFloatingRoot) return nonFloatingRoot.id;
+  return Object.keys(doc.nodes)[0] ?? null;
+}
+
+export function normalizeTitleFromText(text: string): string {
+  return text.replace(/[\r\n\s]+/g, ' ').trim();
+}
+
 const EMOJI_SHORTCODES: Record<string, string> = {
   ':fire:': '🔥',
   ':star:': '⭐',
@@ -117,7 +130,10 @@ interface EditorState {
   canRedo: boolean;
 
   selectedNodeId: string | null;
+  selectedNodeIds: string[];
   selectedConnectionId: string | null;
+  selectedBoundaryId: string | null;
+  boundaryPickMode: boolean;
   connectingFromId: string | null;
   editingNodeId: string | null;
   initialEditText: string | null;
@@ -158,7 +174,14 @@ interface EditorState {
   setWebrtcActive: (active: boolean) => void;
 
   selectNode: (nodeId: string | null) => void;
+  toggleNodeSelection: (nodeId: string) => void;
+  setSelectedNodes: (nodeIds: string[]) => void;
   selectConnection: (connId: string | null) => void;
+  selectBoundary: (boundaryId: string | null) => void;
+  startBoundaryPickMode: (initialNodeId?: string) => void;
+  cancelBoundaryPickMode: () => void;
+  createBoundaryForNodes: (nodeIds: string[]) => string | null;
+  deleteSelectedNodes: () => void;
   startEditing: (nodeId: string, initialText?: string | null) => void;
   stopEditing: () => void;
   setViewMode: (mode: ViewMode) => void;
@@ -199,9 +222,10 @@ interface EditorState {
 
   deleteNode: (nodeId: string) => void;
   toggleCollapse: (nodeId: string) => void;
-  reparentNode: (nodeId: string, newParentId: string) => void;
+  reparentNode: (nodeId: string, newParentId: string, preferredSide?: 'left' | 'right') => void;
   indentNode: (nodeId: string) => void;
   outdentNode: (nodeId: string) => void;
+  setNodePositionMode: (nodeId: string, mode: 'auto' | 'manual') => void;
   setManualOffset: (nodeId: string, dx: number, dy: number) => void;
   setFloatingPosition: (nodeId: string, x: number, y: number) => void;
   detachToFloating: (nodeId: string, x: number, y: number) => void;
@@ -286,7 +310,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   canRedo: false,
 
   selectedNodeId: null,
+  selectedNodeIds: [],
   selectedConnectionId: null,
+  selectedBoundaryId: null,
+  boundaryPickMode: false,
   connectingFromId: null,
   editingNodeId: null,
   initialEditText: null,
@@ -341,9 +368,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!normalized.connections) normalized.connections = {};
     if (!normalized.boundaries) normalized.boundaries = {};
 
-    const rootId = normalized.nodes['node-root']
-      ? 'node-root'
-      : Object.keys(normalized.nodes)[0] ?? null;
+    const rootId = findPrimaryRootId(normalized);
+    if (rootId && normalized.nodes[rootId]) {
+      const rootTitle = normalizeTitleFromText(normalized.nodes[rootId].text);
+      if (rootTitle) {
+        normalized.meta.title = rootTitle;
+      } else if (normalized.meta.title) {
+        normalized.nodes[rootId].text = normalized.meta.title;
+      }
+    }
 
     if (!shareToken && canEditPermission(permission)) {
       void cacheMap(mapId, normalized.meta.title, normalized, false);
@@ -366,7 +399,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       canUndo: false,
       canRedo: false,
       selectedNodeId: rootId,
+      selectedNodeIds: rootId ? [rootId] : [],
       selectedConnectionId: null,
+      selectedBoundaryId: null,
+      boundaryPickMode: false,
       connectingFromId: null,
       editingNodeId: null,
       initialEditText: null,
@@ -408,7 +444,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       canUndo: false,
       canRedo: false,
       selectedNodeId: null,
+      selectedNodeIds: [],
       selectedConnectionId: null,
+      selectedBoundaryId: null,
+      boundaryPickMode: false,
       connectingFromId: null,
       editingNodeId: null,
       undoStack: [],
@@ -470,14 +509,85 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setActiveMonitors: (activeMonitors) => set({ activeMonitors }),
   setWebrtcActive: (webrtcActive) => set({ webrtcActive }),
 
-  selectNode: (nodeId) => set({ selectedNodeId: nodeId, selectedConnectionId: null }),
-  selectConnection: (connId) => set({ selectedConnectionId: connId, selectedNodeId: null }),
+  selectNode: (nodeId) =>
+    set({
+      selectedNodeId: nodeId,
+      selectedNodeIds: nodeId ? [nodeId] : [],
+      selectedConnectionId: null,
+      selectedBoundaryId: null,
+    }),
+
+  toggleNodeSelection: (nodeId) => {
+    const doc = get().doc;
+    if (!doc || !doc.nodes[nodeId]) return;
+    const cur = get().selectedNodeIds;
+    const next = cur.includes(nodeId)
+      ? cur.filter((id) => id !== nodeId)
+      : [...cur, nodeId];
+    set({
+      selectedNodeIds: next,
+      selectedNodeId: next.length > 0 ? next[next.length - 1] : null,
+      selectedConnectionId: null,
+      selectedBoundaryId: null,
+    });
+  },
+
+  setSelectedNodes: (nodeIds) => {
+    const doc = get().doc;
+    if (!doc) return;
+    const unique = Array.from(new Set(nodeIds)).filter((id) => Boolean(doc.nodes[id]));
+    set({
+      selectedNodeIds: unique,
+      selectedNodeId: unique.length > 0 ? unique[unique.length - 1] : null,
+      selectedConnectionId: null,
+      selectedBoundaryId: null,
+    });
+  },
+
+  selectConnection: (connId) =>
+    set({
+      selectedConnectionId: connId,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedBoundaryId: null,
+      boundaryPickMode: false,
+    }),
+
+  selectBoundary: (boundaryId) =>
+    set({
+      selectedBoundaryId: boundaryId,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedConnectionId: null,
+      boundaryPickMode: false,
+    }),
+
+  startBoundaryPickMode: (initialNodeId) => {
+    if (!canEditPermission(get().permission)) return;
+    const doc = get().doc;
+    const initial =
+      initialNodeId && doc?.nodes[initialNodeId] ? [initialNodeId] : [];
+    set({
+      boundaryPickMode: true,
+      connectingFromId: null,
+      editingNodeId: null,
+      selectedConnectionId: null,
+      selectedBoundaryId: null,
+      selectedNodeIds: initial,
+      selectedNodeId: initial[0] ?? null,
+    });
+  },
+
+  cancelBoundaryPickMode: () => set({ boundaryPickMode: false }),
 
   startEditing: (nodeId, initialText = null) => {
     if (!canEditPermission(get().permission)) return;
     set({
       selectedNodeId: nodeId,
+      selectedNodeIds: [nodeId],
       selectedConnectionId: null,
+      selectedBoundaryId: null,
+      boundaryPickMode: false,
       editingNodeId: nodeId,
       initialEditText: initialText,
     });
@@ -555,7 +665,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     set({
       selectedNodeId: newId,
+      selectedNodeIds: [newId],
       selectedConnectionId: null,
+      selectedBoundaryId: null,
       editingNodeId: enterEdit ? newId : null,
       initialEditText: enterEdit ? '' : null,
     });
@@ -596,7 +708,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     set({
       selectedNodeId: newId,
+      selectedNodeIds: [newId],
       selectedConnectionId: null,
+      selectedBoundaryId: null,
       editingNodeId: enterEdit ? newId : null,
       initialEditText: enterEdit ? '' : null,
     });
@@ -622,7 +736,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
     set({
       selectedNodeId: newId,
+      selectedNodeIds: [newId],
       selectedConnectionId: null,
+      selectedBoundaryId: null,
       editingNodeId: enterEdit ? newId : null,
       initialEditText: enterEdit ? '' : null,
     });
@@ -636,8 +752,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     get().mutateDoc((draft) => {
       if (draft.nodes[nodeId]) {
         draft.nodes[nodeId].text = text;
-        if (draft.nodes[nodeId].parentId === null && !draft.nodes[nodeId].isFloating) {
-          draft.meta.title = text.trim() || draft.meta.title;
+        if (nodeId === findPrimaryRootId(draft)) {
+          const normalizedTitle = normalizeTitleFromText(text);
+          if (normalizedTitle) {
+            draft.meta.title = normalizedTitle;
+          }
         }
       }
     });
@@ -760,11 +879,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         id: connId,
         fromId: connectingFromId,
         toId,
-        color: '#6366f1',
+        color: '#94a3b8',
         dashed: true,
+        startMarker: 'none',
+        endMarker: 'arrow',
       };
     });
-    set({ connectingFromId: null, selectedConnectionId: connId, selectedNodeId: null });
+    set({
+      connectingFromId: null,
+      selectedConnectionId: connId,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedBoundaryId: null,
+    });
   },
 
   cancelConnecting: () => set({ connectingFromId: null }),
@@ -791,7 +918,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   toggleBoundary: (rootNodeId) => {
     const { doc } = get();
     if (!doc || !doc.nodes[rootNodeId]) return;
-    const existing = Object.values(doc.boundaries ?? {}).find((b) => b.rootNodeId === rootNodeId);
+    const existing = Object.values(doc.boundaries ?? {}).find(
+      (b) => b.rootNodeId === rootNodeId || b.nodeIds?.includes(rootNodeId)
+    );
     if (existing) {
       get().deleteBoundary(existing.id);
       return;
@@ -806,6 +935,39 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         color: '#6366f1',
       };
     });
+    set({
+      selectedBoundaryId: bId,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedConnectionId: null,
+      boundaryPickMode: false,
+    });
+  },
+
+  createBoundaryForNodes: (nodeIds) => {
+    const { doc, permission } = get();
+    if (!doc || !canEditPermission(permission)) return null;
+    const valid = Array.from(new Set(nodeIds)).filter((id) => Boolean(doc.nodes[id]));
+    if (valid.length === 0) return null;
+    const bId = uid('bnd');
+    get().mutateDoc((draft) => {
+      if (!draft.boundaries) draft.boundaries = {};
+      draft.boundaries[bId] = {
+        id: bId,
+        rootNodeId: valid[0],
+        nodeIds: valid.length > 1 ? valid : undefined,
+        shape: 'rounded',
+        color: '#6366f1',
+      };
+    });
+    set({
+      boundaryPickMode: false,
+      selectedBoundaryId: bId,
+      selectedNodeId: null,
+      selectedNodeIds: [],
+      selectedConnectionId: null,
+    });
+    return bId;
   },
 
   updateBoundary: (boundaryId, patch) => {
@@ -822,13 +984,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         delete draft.boundaries[boundaryId];
       }
     });
+    if (get().selectedBoundaryId === boundaryId) {
+      set({ selectedBoundaryId: null });
+    }
   },
 
   deleteNode: (nodeId) => {
     const { doc, permission } = get();
     if (!doc || !doc.nodes[nodeId] || !canEditPermission(permission)) return;
-    const node = doc.nodes[nodeId];
-    if (node.parentId === null && !node.isFloating) return;
+    const rootId = findPrimaryRootId(doc);
+    if (nodeId === rootId) return;
 
     const toDelete = new Set<string>();
     const collect = (id: string) => {
@@ -840,7 +1005,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     };
     collect(nodeId);
 
-    const fallbackSelection = node.parentId ?? 'node-root';
+    const node = doc.nodes[nodeId];
+    const fallbackSelection = node.parentId ?? rootId;
 
     get().mutateDoc((draft) => {
       toDelete.forEach((id) => {
@@ -855,16 +1021,96 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       if (draft.boundaries) {
         Object.values(draft.boundaries).forEach((b) => {
-          if (toDelete.has(b.rootNodeId)) {
+          if (b.nodeIds && b.nodeIds.length > 0) {
+            const remaining = b.nodeIds.filter((id) => !toDelete.has(id));
+            if (remaining.length === 0) {
+              delete draft.boundaries![b.id];
+            } else {
+              b.nodeIds = remaining.length > 1 ? remaining : undefined;
+              b.rootNodeId = remaining[0];
+            }
+          } else if (toDelete.has(b.rootNodeId)) {
             delete draft.boundaries![b.id];
           }
         });
       }
     });
 
+    const nextDoc = get().doc;
+    const validFallback =
+      fallbackSelection && nextDoc?.nodes[fallbackSelection] ? fallbackSelection : null;
+    const nextSelectedIds = get().selectedNodeIds.filter(
+      (id) => !toDelete.has(id) && Boolean(nextDoc?.nodes[id])
+    );
+    const finalSel =
+      nextSelectedIds.length > 0
+        ? nextSelectedIds
+        : validFallback
+        ? [validFallback]
+        : [];
     set({
-      selectedNodeId: get().doc?.nodes[fallbackSelection] ? fallbackSelection : null,
+      selectedNodeIds: finalSel,
+      selectedNodeId: finalSel[0] ?? null,
       editingNodeId: null,
+      selectedBoundaryId:
+        get().selectedBoundaryId && nextDoc?.boundaries?.[get().selectedBoundaryId!]
+          ? get().selectedBoundaryId
+          : null,
+    });
+  },
+
+  deleteSelectedNodes: () => {
+    const { doc, permission, selectedNodeIds } = get();
+    if (!doc || !canEditPermission(permission)) return;
+    const rootId = findPrimaryRootId(doc);
+    const seeds = selectedNodeIds.filter((id) => id !== rootId && Boolean(doc.nodes[id]));
+    if (seeds.length === 0) return;
+
+    const toDelete = new Set<string>();
+    const collect = (id: string) => {
+      if (toDelete.has(id)) return;
+      toDelete.add(id);
+      Object.values(doc.nodes)
+        .filter((n) => n.parentId === id)
+        .forEach((child) => collect(child.id));
+    };
+    seeds.forEach(collect);
+
+    get().mutateDoc((draft) => {
+      toDelete.forEach((id) => {
+        delete draft.nodes[id];
+      });
+      if (draft.connections) {
+        Object.values(draft.connections).forEach((c) => {
+          if (toDelete.has(c.fromId) || toDelete.has(c.toId)) {
+            delete draft.connections![c.id];
+          }
+        });
+      }
+      if (draft.boundaries) {
+        Object.values(draft.boundaries).forEach((b) => {
+          if (b.nodeIds && b.nodeIds.length > 0) {
+            const remaining = b.nodeIds.filter((id) => !toDelete.has(id));
+            if (remaining.length === 0) {
+              delete draft.boundaries![b.id];
+            } else {
+              b.nodeIds = remaining.length > 1 ? remaining : undefined;
+              b.rootNodeId = remaining[0];
+            }
+          } else if (toDelete.has(b.rootNodeId)) {
+            delete draft.boundaries![b.id];
+          }
+        });
+      }
+    });
+
+    const nextDoc = get().doc;
+    const nextSel = rootId && nextDoc?.nodes[rootId] ? rootId : null;
+    set({
+      selectedNodeId: nextSel,
+      selectedNodeIds: nextSel ? [nextSel] : [],
+      editingNodeId: null,
+      selectedBoundaryId: null,
     });
   },
 
@@ -876,11 +1122,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
-  reparentNode: (nodeId, newParentId) => {
+  reparentNode: (nodeId, newParentId, preferredSide) => {
     const { doc } = get();
     if (!doc || !doc.nodes[nodeId] || !doc.nodes[newParentId]) return;
     if (nodeId === newParentId) return;
-    if (doc.nodes[nodeId].parentId === null && !doc.nodes[nodeId].isFloating) return;
+    if (nodeId === findPrimaryRootId(doc)) return;
 
     let cursor: string | null = newParentId;
     while (cursor) {
@@ -903,6 +1149,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       target.order = makeOrderAfter(siblings);
       if (newParent.parentId !== null) {
         target.side = newParent.side;
+      } else if (preferredSide && draft.meta.layoutType === 'mindmap') {
+        target.side = preferredSide;
       }
       newParent.collapsed = false;
     });
@@ -930,6 +1178,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const parent = doc.nodes[node.parentId];
     if (!parent || !parent.parentId) return;
     get().reparentNode(nodeId, parent.parentId);
+  },
+
+  setNodePositionMode: (nodeId, mode) => {
+    get().mutateDoc((draft) => {
+      const node = draft.nodes[nodeId];
+      if (!node || nodeId === findPrimaryRootId(draft)) return;
+      if (mode === 'manual') {
+        node.positionMode = 'manual';
+        node.manualOffset = node.manualOffset ?? { dx: 0, dy: 0 };
+      } else {
+        node.positionMode = 'auto';
+        delete node.manualOffset;
+      }
+    });
   },
 
   setManualOffset: (nodeId, dx, dy) => {
@@ -988,8 +1250,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setTitle: (title) => {
     get().mutateDoc((draft) => {
       draft.meta.title = title;
-      if (draft.nodes['node-root']) {
-        draft.nodes['node-root'].text = title;
+      const rootId = findPrimaryRootId(draft);
+      if (rootId && draft.nodes[rootId]) {
+        draft.nodes[rootId].text = title;
       }
     });
   },
@@ -1403,8 +1666,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ saveStatus: 'saved' });
       return;
     }
-    const thumbnailSvg = generateThumbnailSvg(doc);
-    await cacheMap(mapId, doc.meta.title, doc, true, thumbnailSvg);
+    const rootId = findPrimaryRootId(doc);
+    const syncedTitle =
+      (rootId && normalizeTitleFromText(doc.nodes[rootId]?.text ?? '')) || doc.meta.title;
+    const docToSave =
+      syncedTitle !== doc.meta.title
+        ? { ...doc, meta: { ...doc.meta, title: syncedTitle } }
+        : doc;
+
+    const thumbnailSvg = generateThumbnailSvg(docToSave);
+    await cacheMap(mapId, syncedTitle, docToSave, true, thumbnailSvg);
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       set({ saveStatus: 'offline' });
@@ -1414,8 +1685,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ saveStatus: 'saving' });
     try {
       await api.updateMap(mapId, {
-        title: doc.meta.title,
-        document: doc,
+        title: syncedTitle,
+        document: docToSave,
         thumbnailSvg,
       });
       await markMapClean(mapId);

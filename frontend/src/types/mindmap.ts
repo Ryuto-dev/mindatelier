@@ -56,6 +56,13 @@ export interface MindNode {
   attachments?: NodeAttachment[];
 }
 
+export type ConnectionMarkerShape = 'none' | 'arrow' | 'open-arrow' | 'circle' | 'diamond' | 'bar';
+
+export interface ConnectionPoint {
+  x: number;
+  y: number;
+}
+
 export interface MindConnection {
   id: string;
   fromId: string;
@@ -63,11 +70,15 @@ export interface MindConnection {
   label?: string;
   color?: string;
   dashed?: boolean;
+  startMarker?: ConnectionMarkerShape;
+  endMarker?: ConnectionMarkerShape;
+  waypoints?: ConnectionPoint[];
 }
 
 export interface MindBoundary {
   id: string;
   rootNodeId: string;
+  nodeIds?: string[];
   shape: 'rounded' | 'cloud';
   color: string;
   label?: string;

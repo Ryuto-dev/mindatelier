@@ -24,6 +24,7 @@ import {
   Share2,
   Monitor,
   ShieldCheck,
+  Menu,
 } from 'lucide-react';
 import { api, appBasePath, isDemoMode, resetDemoData } from '../api/client';
 import { importFileToDocument } from '../engine/importers';
@@ -88,7 +89,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [tagModalMap, setTagModalMap] = useState<MapSummary | null>(null);
   const [importing, setImporting] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [dashToast, setDashToast] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showDashToast = (msg: string) => {
+    setDashToast(msg);
+    window.setTimeout(() => setDashToast(''), 2400);
+  };
 
   const loadSidebar = useCallback(async () => {
     const [fRes, tRes, tplRes] = await Promise.all([
@@ -239,18 +247,34 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleMoveToTrash = async (m: MapSummary) => {
     setMenuMapId(null);
     await api.deleteMap(m.id, false);
+    showDashToast(`「${m.title}」をゴミ箱へ移動しました`);
     await loadMaps();
   };
 
   const handleRestore = async (m: MapSummary) => {
     setMenuMapId(null);
     await api.restoreMap(m.id);
+    showDashToast(`「${m.title}」を復元しました`);
     await loadMaps();
   };
 
   const handlePermanentDelete = async (m: MapSummary) => {
     setMenuMapId(null);
+    if (!window.confirm(`「${m.title}」を完全に削除しますか？この操作は取り消せません。`)) {
+      return;
+    }
     await api.deleteMap(m.id, true);
+    showDashToast(`「${m.title}」を完全に削除しました`);
+    await loadMaps();
+  };
+
+  const handleEmptyTrash = async () => {
+    if (maps.length === 0) return;
+    if (!window.confirm(`ゴミ箱内の ${maps.length} 件のプロジェクトを完全に削除しますか？`)) {
+      return;
+    }
+    await Promise.all(maps.map((m) => api.deleteMap(m.id, true)));
+    showDashToast('ゴミ箱を空にしました');
     await loadMaps();
   };
 
@@ -302,11 +326,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   return (
     <div
-      className="h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden"
+      className="h-[100dvh] flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-hidden relative"
       onClick={() => setMenuMapId(null)}
     >
+      {/* Mobile/Narrow Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-slate-950/40 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="w-64 shrink-0 border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col">
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 md:static md:flex w-60 lg:w-64 shrink-0 border-r border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col transition-transform duration-200 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
         <div className="p-4 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 shrink-0">
@@ -598,8 +634,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <header className="h-16 px-6 border-b border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur flex items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-md">
+        <header className="h-16 px-4 sm:px-6 border-b border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className="md:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+            title="メニュー"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          <div className="relative flex-1 max-w-md min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -668,7 +712,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <div className="flex-1 overflow-y-auto ma-scrollbar p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-lg font-bold">{activeHeading}</h2>
-            {view !== 'trash' && (
+            {view === 'trash' ? (
+              maps.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleEmptyTrash()}
+                  className="px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  ゴミ箱を空にする
+                </button>
+              )
+            ) : (
               <button
                 type="button"
                 onClick={handleQuickCreate}
@@ -720,9 +775,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => {
                     if (view !== 'trash') onOpenMap(m.id);
                   }}
-                  className="group relative bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-sm hover:shadow-xl transition-all duration-200 cursor-pointer flex flex-col overflow-hidden"
+                  className={`group relative bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-sm hover:shadow-xl transition-all duration-200 cursor-pointer flex flex-col ${
+                    menuMapId === m.id ? 'z-30' : 'z-0'
+                  }`}
                 >
-                  <div className="h-36 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 flex items-center justify-center p-3 overflow-hidden">
+                  <div className="h-36 rounded-t-2xl bg-slate-50 dark:bg-slate-800/60 border-b border-slate-100 dark:border-slate-800 flex items-center justify-center p-3 overflow-hidden">
                     {m.thumbnailSvg ? (
                       <div
                         className="w-full h-full flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
@@ -754,7 +811,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0 relative">
                         {view !== 'trash' && (
                           <button
                             type="button"
@@ -771,6 +828,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         )}
                         <button
                           type="button"
+                          aria-label="プロジェクト操作メニュー"
                           onClick={(e) => {
                             e.stopPropagation();
                             setMenuMapId(menuMapId === m.id ? null : m.id);
@@ -779,6 +837,72 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         >
                           <MoreVertical className="w-4 h-4" />
                         </button>
+
+                        {menuMapId === m.id && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute right-0 top-full mt-1 z-40 w-44 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl text-xs"
+                          >
+                            {view !== 'trash' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRenameMap(m)}
+                                  className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                  名前を変更
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMenuMapId(null);
+                                    setTagModalMap(m);
+                                  }}
+                                  className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Tag className="w-3.5 h-3.5" />
+                                  タグ設定
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDuplicate(m)}
+                                  className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                  複製する
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleMoveToTrash(m)}
+                                  className="w-full px-3 py-2 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  ゴミ箱へ移動
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRestore(m)}
+                                  className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  元に戻す
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handlePermanentDelete(m)}
+                                  className="w-full px-3 py-2 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  完全に削除
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -803,72 +927,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       </span>
                     </div>
                   </div>
-
-                  {menuMapId === m.id && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="absolute right-2 top-36 z-30 w-44 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl text-xs"
-                    >
-                      {view !== 'trash' ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleRenameMap(m)}
-                            className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
-                          >
-                            <ChevronRight className="w-3.5 h-3.5" />
-                            名前を変更
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMenuMapId(null);
-                              setTagModalMap(m);
-                            }}
-                            className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
-                          >
-                            <Tag className="w-3.5 h-3.5" />
-                            タグ設定
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDuplicate(m)}
-                            className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            複製する
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleMoveToTrash(m)}
-                            className="w-full px-3 py-2 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            ゴミ箱へ移動
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void handleRestore(m)}
-                            className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            元に戻す
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handlePermanentDelete(m)}
-                            className="w-full px-3 py-2 text-left text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 flex items-center gap-2 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            完全に削除
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
                 </div>
               ))}
             </div>
@@ -903,16 +961,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   <div className="flex items-center gap-3 text-xs text-slate-400">
                     <span>{formatDate(m.updatedAt)}</span>
                     {view === 'trash' ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleRestore(m);
-                        }}
-                        className="text-indigo-600 hover:underline cursor-pointer"
-                      >
-                        復元
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleRestore(m);
+                          }}
+                          className="text-indigo-600 hover:underline cursor-pointer"
+                        >
+                          復元
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handlePermanentDelete(m);
+                          }}
+                          className="text-rose-600 hover:underline cursor-pointer"
+                        >
+                          完全に削除
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -921,6 +991,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           void handleMoveToTrash(m);
                         }}
                         className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="ゴミ箱へ移動"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1107,6 +1178,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onClose={() => setAdminOpen(false)}
           onSiteUpdated={onSiteUpdated}
         />
+      )}
+
+      {dashToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-xl">
+          {dashToast}
+        </div>
       )}
     </div>
   );

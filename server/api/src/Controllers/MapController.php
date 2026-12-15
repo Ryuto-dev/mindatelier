@@ -137,7 +137,7 @@ final class MapController
         if (!isset($doc['meta']) || !is_array($doc['meta'])) {
             $doc['meta'] = [];
         }
-        $doc['meta']['title'] = $title;
+        self::syncDocTitle($doc, $title);
 
         $id = Database::uuid();
         $now = time();
@@ -238,27 +238,43 @@ final class MapController
 
         $docJson = (string) $existing['document_json'];
         $plainText = (string) $existing['plain_text'];
+        $clearYjsState = false;
 
         if (isset($body['document']) && is_array($body['document'])) {
             $doc = $body['document'];
             if (!isset($doc['meta']) || !is_array($doc['meta'])) {
                 $doc['meta'] = [];
             }
-            if (!array_key_exists('title', $body) && !empty($doc['meta']['title'])) {
-                $title = trim((string) $doc['meta']['title']) ?: $title;
-            } else {
-                $doc['meta']['title'] = $title;
+            if (!array_key_exists('title', $body)) {
+                $title = self::extractTitleFromDoc($doc, $title);
             }
+            self::syncDocTitle($doc, $title);
             $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $plainText = Database::extractPlainText($doc);
+        } elseif (array_key_exists('title', $body)) {
+            $decodedDoc = json_decode($docJson, true);
+            if (is_array($decodedDoc)) {
+                self::syncDocTitle($decodedDoc, $title);
+                $docJson = (string) json_encode($decodedDoc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $plainText = Database::extractPlainText($decodedDoc);
+                $clearYjsState = true;
+            }
         }
 
         $now = time();
-        $pdo->prepare(
-            'UPDATE maps
-             SET folder_id = ?, title = ?, document_json = ?, plain_text = ?, thumbnail_svg = ?, is_favorite = ?, updated_at = ?
-             WHERE id = ? AND owner_id = ?'
-        )->execute([$folderId, $title, $docJson, $plainText, $thumbnailSvg, $isFavorite, $now, $mapId, $user['id']]);
+        if ($clearYjsState) {
+            $pdo->prepare(
+                'UPDATE maps
+                 SET folder_id = ?, title = ?, document_json = ?, yjs_state_b64 = NULL, plain_text = ?, thumbnail_svg = ?, is_favorite = ?, updated_at = ?
+                 WHERE id = ? AND owner_id = ?'
+            )->execute([$folderId, $title, $docJson, $plainText, $thumbnailSvg, $isFavorite, $now, $mapId, $user['id']]);
+        } else {
+            $pdo->prepare(
+                'UPDATE maps
+                 SET folder_id = ?, title = ?, document_json = ?, plain_text = ?, thumbnail_svg = ?, is_favorite = ?, updated_at = ?
+                 WHERE id = ? AND owner_id = ?'
+            )->execute([$folderId, $title, $docJson, $plainText, $thumbnailSvg, $isFavorite, $now, $mapId, $user['id']]);
+        }
 
         Database::syncFts($pdo, $mapId, $title, $plainText);
         if (isset($body['document']) && is_array($body['document'])) {
@@ -297,9 +313,11 @@ final class MapController
         $newTitle = (string) $existing['title'] . ' (コピー)';
 
         $doc = json_decode((string) $existing['document_json'], true);
+        $plainText = (string) $existing['plain_text'];
         if (is_array($doc)) {
-            $doc['meta']['title'] = $newTitle;
-            $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            self::syncDocTitle($doc, $newTitle);
+            $docJson = (string) json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $plainText = Database::extractPlainText($doc);
         } else {
             $docJson = (string) $existing['document_json'];
         }
@@ -313,13 +331,13 @@ final class MapController
             $existing['folder_id'],
             $newTitle,
             $docJson,
-            $existing['plain_text'],
+            $plainText,
             $existing['thumbnail_svg'],
             $now,
             $now,
         ]);
 
-        Database::syncFts($pdo, $newId, $newTitle, (string) $existing['plain_text']);
+        Database::syncFts($pdo, $newId, $newTitle, $plainText);
 
         $tagMap = self::loadTagsByMap($pdo, [$mapId]);
         $tagIds = self::syncMapTags($pdo, $user['id'], $newId, $tagMap[$mapId] ?? []);
@@ -394,6 +412,58 @@ final class MapController
         ], $stmt->fetchAll());
 
         Http::json(['backlinks' => $backlinks]);
+    }
+
+    /**
+     * @param array<string, mixed> $nodes
+     */
+    public static function findPrimaryRootId(array $nodes): ?string
+    {
+        if (isset($nodes['node-root']) && is_array($nodes['node-root'])) {
+            return 'node-root';
+        }
+        foreach ($nodes as $id => $node) {
+            if (is_array($node) && ($node['parentId'] ?? null) === null && empty($node['isFloating'])) {
+                return (string) $id;
+            }
+        }
+        $first = array_key_first($nodes);
+        return $first !== null ? (string) $first : null;
+    }
+
+    /**
+     * @param array<string, mixed> $doc
+     */
+    public static function syncDocTitle(array &$doc, string $title): void
+    {
+        if (!isset($doc['meta']) || !is_array($doc['meta'])) {
+            $doc['meta'] = [];
+        }
+        $doc['meta']['title'] = $title;
+        if (isset($doc['nodes']) && is_array($doc['nodes'])) {
+            $rootId = self::findPrimaryRootId($doc['nodes']);
+            if ($rootId !== null && isset($doc['nodes'][$rootId]) && is_array($doc['nodes'][$rootId])) {
+                $doc['nodes'][$rootId]['text'] = $title;
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $doc
+     */
+    public static function extractTitleFromDoc(array $doc, string $fallback): string
+    {
+        if (isset($doc['nodes']) && is_array($doc['nodes'])) {
+            $rootId = self::findPrimaryRootId($doc['nodes']);
+            if ($rootId !== null && isset($doc['nodes'][$rootId]['text'])) {
+                $normalized = trim((string) preg_replace('/[\r\n\s]+/u', ' ', (string) $doc['nodes'][$rootId]['text']));
+                if ($normalized !== '') {
+                    return $normalized;
+                }
+            }
+        }
+        $metaTitle = trim((string) ($doc['meta']['title'] ?? ''));
+        return $metaTitle !== '' ? $metaTitle : $fallback;
     }
 
     /**

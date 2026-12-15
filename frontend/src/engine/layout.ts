@@ -1,4 +1,4 @@
-import type { MindMapDocument, MindNode } from '../types/mindmap';
+import type { ConnectionMarkerShape, ConnectionPoint, MindMapDocument, MindNode } from '../types/mindmap';
 import { getThemeById } from './themes';
 
 export interface MeasuredSize {
@@ -40,6 +40,7 @@ export interface LayoutJunction {
 export interface LayoutBoundary {
   id: string;
   rootNodeId: string;
+  nodeIds: string[];
   x: number;
   y: number;
   width: number;
@@ -58,6 +59,10 @@ export interface LayoutConnection {
   midY: number;
   color: string;
   dashed: boolean;
+  startMarker: ConnectionMarkerShape;
+  endMarker: ConnectionMarkerShape;
+  waypoints: ConnectionPoint[];
+  anchorPoints: ConnectionPoint[];
   label?: string;
 }
 
@@ -661,26 +666,28 @@ export function computeLayout(
     }
   }
 
-  // Subtree Boundaries
+  // Subtree / Multi-Node Boundaries
   for (const b of Object.values(doc.boundaries ?? {})) {
-    const rootLn = layoutNodes.get(b.rootNodeId);
-    if (!rootLn) continue;
-    const subtreeIds: string[] = [];
+    const seedIds = b.nodeIds && b.nodeIds.length > 0 ? b.nodeIds : [b.rootNodeId];
+    const subtreeSet = new Set<string>();
     const walkVis = (id: string) => {
-      if (!layoutNodes.has(id)) return;
-      subtreeIds.push(id);
+      if (subtreeSet.has(id) || !layoutNodes.has(id)) return;
+      subtreeSet.add(id);
       const n = doc.nodes[id];
       if (n && !n.collapsed) {
         (childrenMap.get(id) ?? []).forEach((c) => walkVis(c.id));
       }
     };
-    walkVis(b.rootNodeId);
+    for (const seedId of seedIds) {
+      walkVis(seedId);
+    }
+    if (subtreeSet.size === 0) continue;
 
     let bMinX = Infinity;
     let bMinY = Infinity;
     let bMaxX = -Infinity;
     let bMaxY = -Infinity;
-    for (const sid of subtreeIds) {
+    for (const sid of subtreeSet) {
       const ln = layoutNodes.get(sid)!;
       bMinX = Math.min(bMinX, ln.x - ln.width / 2);
       bMinY = Math.min(bMinY, ln.y - ln.height / 2);
@@ -689,9 +696,11 @@ export function computeLayout(
     }
     const padX = 22;
     const padY = 16;
+    const resolvedIds = Array.from(subtreeSet);
     boundaries.push({
       id: b.id,
       rootNodeId: b.rootNodeId,
+      nodeIds: resolvedIds,
       x: bMinX - padX,
       y: bMinY - padY,
       width: bMaxX - bMinX + padX * 2,
@@ -703,39 +712,110 @@ export function computeLayout(
   }
 
   // Cross-Branch Connections
+  const rectEdgeAnchor = (
+    node: LayoutNode,
+    towardX: number,
+    towardY: number,
+    pad = 6
+  ): ConnectionPoint => {
+    const dx = towardX - node.x;
+    const dy = towardY - node.y;
+    const hw = node.width / 2 + pad;
+    const hh = node.height / 2 + pad;
+    if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
+      return { x: node.x + hw, y: node.y };
+    }
+    const tx = Math.abs(dx) > 0.001 ? hw / Math.abs(dx) : Infinity;
+    const ty = Math.abs(dy) > 0.001 ? hh / Math.abs(dy) : Infinity;
+    const t = Math.min(tx, ty);
+    return {
+      x: node.x + dx * t,
+      y: node.y + dy * t,
+    };
+  };
+
+  const buildSmoothConnectionPath = (pts: ConnectionPoint[]): string => {
+    if (pts.length < 2) return '';
+    if (pts.length === 2) {
+      return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+    }
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    const tension = 6;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const cp1x = p1.x + (p2.x - p0.x) / tension;
+      const cp1y = p1.y + (p2.y - p0.y) / tension;
+      const cp2x = p2.x - (p3.x - p1.x) / tension;
+      const cp2y = p2.y - (p3.y - p1.y) / tension;
+      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    }
+    return d;
+  };
+
   for (const conn of Object.values(doc.connections ?? {})) {
     const a = layoutNodes.get(conn.fromId);
     const b = layoutNodes.get(conn.toId);
     if (!a || !b) continue;
 
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const dist = Math.max(1, Math.hypot(dx, dy));
-    // Perpendicular curve bow
-    const nx = -dy / dist;
-    const ny = dx / dist;
-    const bow = Math.min(80, Math.max(32, dist * 0.22));
-    const ctrlX = (a.x + b.x) / 2 + nx * bow;
-    const ctrlY = (a.y + b.y) / 2 + ny * bow;
+    const waypoints: ConnectionPoint[] = (conn.waypoints ?? []).map((p) => ({ x: p.x, y: p.y }));
+    const startMarker: ConnectionMarkerShape = conn.startMarker ?? 'none';
+    const endMarker: ConnectionMarkerShape = conn.endMarker ?? 'arrow';
 
-    // Offset start & end slightly toward node boundary
-    const startX = a.x + (dx / dist) * Math.min(a.width * 0.35, 28);
-    const startY = a.y + (dy / dist) * Math.min(a.height * 0.45, 16);
-    const endX = b.x - (dx / dist) * Math.min(b.width * 0.45, 34);
-    const endY = b.y - (dy / dist) * Math.min(b.height * 0.55, 18);
+    let d = '';
+    let midX = (a.x + b.x) / 2;
+    let midY = (a.y + b.y) / 2;
+    let anchorPoints: ConnectionPoint[] = [];
 
-    const midX = 0.25 * startX + 0.5 * ctrlX + 0.25 * endX;
-    const midY = 0.25 * startY + 0.5 * ctrlY + 0.25 * endY;
+    if (waypoints.length === 0) {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / dist;
+      const ny = dx / dist;
+      const bow = Math.min(64, Math.max(24, dist * 0.16));
+      const ctrlX = (a.x + b.x) / 2 + nx * bow;
+      const ctrlY = (a.y + b.y) / 2 + ny * bow;
+
+      const start = rectEdgeAnchor(a, ctrlX, ctrlY);
+      const end = rectEdgeAnchor(b, ctrlX, ctrlY);
+
+      midX = 0.25 * start.x + 0.5 * ctrlX + 0.25 * end.x;
+      midY = 0.25 * start.y + 0.5 * ctrlY + 0.25 * end.y;
+      d = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+      anchorPoints = [start, end];
+    } else {
+      const start = rectEdgeAnchor(a, waypoints[0].x, waypoints[0].y);
+      const end = rectEdgeAnchor(b, waypoints[waypoints.length - 1].x, waypoints[waypoints.length - 1].y);
+      anchorPoints = [start, ...waypoints, end];
+      d = buildSmoothConnectionPath(anchorPoints);
+      if (waypoints.length % 2 === 1) {
+        const midWp = waypoints[(waypoints.length - 1) / 2];
+        midX = midWp.x;
+        midY = midWp.y;
+      } else {
+        const w1 = waypoints[waypoints.length / 2 - 1];
+        const w2 = waypoints[waypoints.length / 2];
+        midX = (w1.x + w2.x) / 2;
+        midY = (w1.y + w2.y) / 2;
+      }
+    }
 
     connections.push({
       id: conn.id,
       fromId: conn.fromId,
       toId: conn.toId,
-      d: `M ${startX.toFixed(1)} ${startY.toFixed(1)} Q ${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${endX.toFixed(1)} ${endY.toFixed(1)}`,
+      d,
       midX,
       midY,
-      color: conn.color || '#6366f1',
+      color: conn.color || '#94a3b8',
       dashed: conn.dashed ?? true,
+      startMarker,
+      endMarker,
+      waypoints,
+      anchorPoints,
       label: conn.label,
     });
   }
@@ -754,7 +834,15 @@ export function computeLayout(
     minX = Math.min(minX, b.x);
     minY = Math.min(minY, b.y);
     maxX = Math.max(maxX, b.x + b.width);
-    maxY = Math.max(maxY, b.y + b.height);
+    maxY = Math.max(maxY, b.height + b.y);
+  }
+  for (const c of connections) {
+    for (const wp of c.waypoints) {
+      minX = Math.min(minX, wp.x - 16);
+      minY = Math.min(minY, wp.y - 16);
+      maxX = Math.max(maxX, wp.x + 16);
+      maxY = Math.max(maxY, wp.y + 16);
+    }
   }
   if (!Number.isFinite(minX)) {
     minX = -200;

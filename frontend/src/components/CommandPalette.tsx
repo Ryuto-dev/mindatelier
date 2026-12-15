@@ -54,6 +54,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const open = useEditorStore((s) => s.commandPaletteOpen);
   const setOpen = useEditorStore((s) => s.setCommandPaletteOpen);
   const doc = useEditorStore((s) => s.doc);
+  const permission = useEditorStore((s) => s.permission);
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
   const addChild = useEditorStore((s) => s.addChild);
   const addSibling = useEditorStore((s) => s.addSibling);
@@ -85,36 +86,45 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const entries = useMemo<PaletteEntry[]>(() => {
     if (!doc) return [];
+    const canEdit = permission === 'owner' || permission === 'editor';
+    const isOwner = permission === 'owner';
+
+    const editActions: PaletteEntry[] = canEdit
+      ? [
+          {
+            id: 'add-child',
+            group: 'ノード操作',
+            label: '選択ノードに子トピックを追加',
+            shortcut: 'Tab',
+            icon: <Plus className="w-4 h-4" />,
+            run: () => {
+              if (selectedNodeId) addChild(selectedNodeId, true);
+            },
+          },
+          {
+            id: 'add-sibling',
+            group: 'ノード操作',
+            label: '兄弟トピックを追加',
+            shortcut: 'Enter',
+            icon: <Plus className="w-4 h-4" />,
+            run: () => {
+              if (selectedNodeId) addSibling(selectedNodeId, true);
+            },
+          },
+          {
+            id: 'add-floating',
+            group: 'ノード操作',
+            label: 'フローティングトピックを追加',
+            icon: <MapPin className="w-4 h-4" />,
+            run: () => {
+              addFloatingTopic(260, -140, true);
+            },
+          },
+        ]
+      : [];
+
     const actions: PaletteEntry[] = [
-      {
-        id: 'add-child',
-        group: 'ノード操作',
-        label: '選択ノードに子トピックを追加',
-        shortcut: 'Tab',
-        icon: <Plus className="w-4 h-4" />,
-        run: () => {
-          if (selectedNodeId) addChild(selectedNodeId, true);
-        },
-      },
-      {
-        id: 'add-sibling',
-        group: 'ノード操作',
-        label: '兄弟トピックを追加',
-        shortcut: 'Enter',
-        icon: <Plus className="w-4 h-4" />,
-        run: () => {
-          if (selectedNodeId) addSibling(selectedNodeId, true);
-        },
-      },
-      {
-        id: 'add-floating',
-        group: 'ノード操作',
-        label: 'フローティングトピックを追加',
-        icon: <MapPin className="w-4 h-4" />,
-        run: () => {
-          addFloatingTopic(260, -140, true);
-        },
-      },
+      ...editActions,
       {
         id: 'view-map',
         group: '表示モード',
@@ -137,34 +147,38 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Columns className="w-4 h-4" />,
         run: () => setViewMode('split'),
       },
-      {
-        id: 'layout-mindmap',
-        group: 'レイアウト',
-        label: 'レイアウト: マインドマップ（放射状）',
-        icon: <Layout className="w-4 h-4" />,
-        run: () => setLayoutType('mindmap'),
-      },
-      {
-        id: 'layout-org',
-        group: 'レイアウト',
-        label: 'レイアウト: 組織図（トップダウン）',
-        icon: <Layout className="w-4 h-4" />,
-        run: () => setLayoutType('org'),
-      },
-      {
-        id: 'layout-tree',
-        group: 'レイアウト',
-        label: 'レイアウト: 右展開ツリー',
-        icon: <Layout className="w-4 h-4" />,
-        run: () => setLayoutType('tree'),
-      },
-      {
-        id: 'reset-layout',
-        group: 'レイアウト',
-        label: '手動配置をリセットして自動整列に戻す',
-        icon: <RotateCcw className="w-4 h-4" />,
-        run: () => resetAllManualLayouts(),
-      },
+      ...(canEdit
+        ? [
+            {
+              id: 'layout-mindmap',
+              group: 'レイアウト',
+              label: 'レイアウト: マインドマップ（放射状）',
+              icon: <Layout className="w-4 h-4" />,
+              run: () => setLayoutType('mindmap'),
+            },
+            {
+              id: 'layout-org',
+              group: 'レイアウト',
+              label: 'レイアウト: 組織図（トップダウン）',
+              icon: <Layout className="w-4 h-4" />,
+              run: () => setLayoutType('org'),
+            },
+            {
+              id: 'layout-tree',
+              group: 'レイアウト',
+              label: 'レイアウト: 右展開ツリー',
+              icon: <Layout className="w-4 h-4" />,
+              run: () => setLayoutType('tree'),
+            },
+            {
+              id: 'reset-layout',
+              group: 'レイアウト',
+              label: '手動配置をリセットして自動整列に戻す',
+              icon: <RotateCcw className="w-4 h-4" />,
+              run: () => resetAllManualLayouts(),
+            },
+          ]
+        : []),
       {
         id: 'fit-view',
         group: 'カメラ・集中',
@@ -189,13 +203,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Eye className="w-4 h-4" />,
         run: toggleFocusMode,
       },
-      {
-        id: 'appearance',
-        group: '外観',
-        label: 'テーマ・キャンバス背景を変更',
-        icon: <Palette className="w-4 h-4" />,
-        run: () => setAppearanceOpen(true),
-      },
+      ...(canEdit
+        ? [
+            {
+              id: 'appearance',
+              group: '外観',
+              label: 'テーマ・キャンバス背景を変更',
+              icon: <Palette className="w-4 h-4" />,
+              run: () => setAppearanceOpen(true),
+            },
+          ]
+        : []),
       {
         id: 'toggle-dark',
         group: '外観',
@@ -210,13 +228,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Printer className="w-4 h-4" />,
         run: () => setPrintOpen(true),
       },
-      {
-        id: 'share-modal',
-        group: '共同編集・投影',
-        label: '共有リンク・Observer・Monitor投影設定',
-        icon: <Share2 className="w-4 h-4" />,
-        run: () => setShareModalOpen(true),
-      },
+      ...(isOwner
+        ? [
+            {
+              id: 'share-modal',
+              group: '共同編集・投影',
+              label: '共有リンク・Observer・Monitor投影設定',
+              icon: <Share2 className="w-4 h-4" />,
+              run: () => setShareModalOpen(true),
+            },
+          ]
+        : []),
       {
         id: 'open-comments',
         group: '共同編集・投影',
@@ -224,20 +246,24 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <MessageSquare className="w-4 h-4" />,
         run: () => setCommentDrawerOpen(true),
       },
-      {
-        id: 'start-timer-3m',
-        group: 'ワークショップ',
-        label: 'ブレストタイマー開始（3分）',
-        icon: <Timer className="w-4 h-4" />,
-        run: () => startTimer(180, 'ブレインストーミング'),
-      },
-      {
-        id: 'start-vote',
-        group: 'ワークショップ',
-        label: 'ライブ投票を開始（1人3票）',
-        icon: <Vote className="w-4 h-4" />,
-        run: () => startVoteSession(3, true),
-      },
+      ...(canEdit
+        ? [
+            {
+              id: 'start-timer-3m',
+              group: 'ワークショップ',
+              label: 'ブレストタイマー開始（3分）',
+              icon: <Timer className="w-4 h-4" />,
+              run: () => startTimer(180, 'ブレインストーミング'),
+            },
+            {
+              id: 'start-vote',
+              group: 'ワークショップ',
+              label: 'ライブ投票を開始（1人3票）',
+              icon: <Vote className="w-4 h-4" />,
+              run: () => startVoteSession(3, true),
+            },
+          ]
+        : []),
       {
         id: 'presentation',
         group: '発表・履歴・AI',
@@ -245,20 +271,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Presentation className="w-4 h-4" />,
         run: () => setPresentationOpen(true),
       },
-      {
-        id: 'history',
-        group: '発表・履歴・AI',
-        label: 'バージョン履歴（タイムマシン）を開く',
-        icon: <History className="w-4 h-4" />,
-        run: () => setHistoryOpen(true),
-      },
-      {
-        id: 'ai-drawer',
-        group: '発表・履歴・AI',
-        label: 'Gemini AI アシスタントを開く',
-        icon: <Sparkles className="w-4 h-4" />,
-        run: () => setAiDrawerOpen(true),
-      },
+      ...(isOwner
+        ? [
+            {
+              id: 'history',
+              group: '発表・履歴・AI',
+              label: 'バージョン履歴（タイムマシン）を開く',
+              icon: <History className="w-4 h-4" />,
+              run: () => setHistoryOpen(true),
+            },
+          ]
+        : []),
+      ...(canEdit
+        ? [
+            {
+              id: 'ai-drawer',
+              group: '発表・履歴・AI',
+              label: 'Gemini AI アシスタントを開く',
+              icon: <Sparkles className="w-4 h-4" />,
+              run: () => setAiDrawerOpen(true),
+            },
+          ]
+        : []),
       {
         id: 'tutorial',
         group: 'ヘルプ',
@@ -286,6 +320,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return [...actions, ...nodeEntries];
   }, [
     doc,
+    permission,
     selectedNodeId,
     appTheme,
     addChild,
@@ -296,6 +331,15 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     toggleFocusMode,
     resetAllManualLayouts,
     setAppearanceOpen,
+    setPrintOpen,
+    setShareModalOpen,
+    setCommentDrawerOpen,
+    startTimer,
+    startVoteSession,
+    setPresentationOpen,
+    setHistoryOpen,
+    setAiDrawerOpen,
+    startTutorial,
     onToggleAppTheme,
     onFitView,
     onCenterRoot,

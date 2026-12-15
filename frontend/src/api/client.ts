@@ -27,10 +27,10 @@ import type {
   VoteSession,
   WebRtcSignalItem,
 } from '../types/mindmap';
-import { demoApi, resetDemoData } from './demoApi';
+import { demoApi, getDefaultDemoMapId, resetDemoData } from './demoApi';
 import { ApiError } from './errors';
 
-export { ApiError, resetDemoData };
+export { ApiError, getDefaultDemoMapId, resetDemoData };
 
 export function isDemoMode(): boolean {
   return import.meta.env.VITE_DEMO_MODE === 'true';

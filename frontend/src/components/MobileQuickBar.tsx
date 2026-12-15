@@ -13,6 +13,8 @@ export const MobileQuickBar: React.FC = () => {
   const redo = useEditorStore((s) => s.redo);
   const undoLen = useEditorStore((s) => s.undoStack.length);
   const redoLen = useEditorStore((s) => s.redoStack.length);
+  const canUndo = useEditorStore((s) => s.canUndo);
+  const canRedo = useEditorStore((s) => s.canRedo);
 
   if (!doc) return null;
   const node = selectedNodeId ? doc.nodes[selectedNodeId] : null;
@@ -49,7 +51,7 @@ export const MobileQuickBar: React.FC = () => {
       </button>
       <button
         type="button"
-        disabled={undoLen === 0}
+        disabled={!canUndo && undoLen === 0}
         onClick={undo}
         className="p-2 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-700/60 disabled:opacity-30"
         title="元に戻す"
@@ -58,7 +60,7 @@ export const MobileQuickBar: React.FC = () => {
       </button>
       <button
         type="button"
-        disabled={redoLen === 0}
+        disabled={!canRedo && redoLen === 0}
         onClick={redo}
         className="p-2 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-700/60 disabled:opacity-30"
         title="やり直す"

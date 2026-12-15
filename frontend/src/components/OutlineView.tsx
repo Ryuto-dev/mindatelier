@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { ChevronRight, Plus, Trash2, Sparkles } from 'lucide-react';
 import { buildSafeHierarchy } from '../engine/layout';
 import { useImeGuard } from '../engine/ime';
-import { useEditorStore } from '../store/useEditorStore';
+import { findPrimaryRootId, useEditorStore } from '../store/useEditorStore';
 import type { MindNode } from '../types/mindmap';
 
 interface FlatOutlineItem {
@@ -14,6 +14,7 @@ interface FlatOutlineItem {
 
 export const OutlineView: React.FC = () => {
   const doc = useEditorStore((s) => s.doc);
+  const permission = useEditorStore((s) => s.permission);
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
   const searchQuery = useEditorStore((s) => s.searchQuery);
   const selectNode = useEditorStore((s) => s.selectNode);
@@ -24,6 +25,8 @@ export const OutlineView: React.FC = () => {
   const outdentNode = useEditorStore((s) => s.outdentNode);
   const deleteNode = useEditorStore((s) => s.deleteNode);
   const toggleCollapse = useEditorStore((s) => s.toggleCollapse);
+
+  const canEdit = permission === 'owner' || permission === 'editor';
 
   const ime = useImeGuard();
 
@@ -55,6 +58,7 @@ export const OutlineView: React.FC = () => {
   if (!doc) return null;
 
   const q = searchQuery.trim().toLowerCase();
+  const primaryRootId = findPrimaryRootId(doc);
 
   const focusInputById = (id: string) => {
     window.requestAnimationFrame(() => {
@@ -72,26 +76,6 @@ export const OutlineView: React.FC = () => {
     index: number
   ) => {
     if (ime.isImeEvent(e)) return;
-
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      const createdId = addSibling(item.node.id, false);
-      if (createdId) focusInputById(createdId);
-      return;
-    }
-
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      if (e.shiftKey) {
-        outdentNode(item.node.id);
-      } else if (item.node.parentId !== null) {
-        indentNode(item.node.id);
-      } else {
-        const createdId = addChild(item.node.id, false);
-        if (createdId) focusInputById(createdId);
-      }
-      return;
-    }
 
     if (e.key === 'ArrowUp') {
       e.preventDefault();
@@ -113,7 +97,33 @@ export const OutlineView: React.FC = () => {
       return;
     }
 
-    if (e.key === 'Backspace' && item.node.text === '' && item.node.parentId !== null) {
+    if (!canEdit) return;
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (item.node.id !== primaryRootId && item.node.text.trim() === '') {
+        deleteNode(item.node.id);
+        return;
+      }
+      const createdId = addSibling(item.node.id, false);
+      if (createdId) focusInputById(createdId);
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      if (e.shiftKey) {
+        outdentNode(item.node.id);
+      } else if (item.node.parentId !== null) {
+        indentNode(item.node.id);
+      } else {
+        const createdId = addChild(item.node.id, false);
+        if (createdId) focusInputById(createdId);
+      }
+      return;
+    }
+
+    if (e.key === 'Backspace' && item.node.text === '' && item.node.id !== primaryRootId) {
       e.preventDefault();
       const prev = items[index - 1];
       deleteNode(item.node.id);
@@ -179,10 +189,19 @@ export const OutlineView: React.FC = () => {
 
                 <input
                   type="text"
+                  readOnly={!canEdit}
                   data-outline-input={item.node.id}
                   value={item.node.text}
                   onFocus={() => selectNode(item.node.id)}
-                  onChange={(e) => updateNodeText(item.node.id, e.target.value)}
+                  onChange={(e) => {
+                    if (canEdit) updateNodeText(item.node.id, e.target.value);
+                  }}
+                  onBlur={() => {
+                    if (!canEdit) return;
+                    if (item.node.id !== primaryRootId && item.node.text.trim() === '') {
+                      deleteNode(item.node.id);
+                    }
+                  }}
                   onCompositionStart={ime.onCompositionStart}
                   onCompositionEnd={ime.onCompositionEnd}
                   onKeyDown={(e) => handleKeyDown(e, item, index)}
@@ -195,33 +214,35 @@ export const OutlineView: React.FC = () => {
                   }`}
                 />
 
-                <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const createdId = addChild(item.node.id, false);
-                      if (createdId) focusInputById(createdId);
-                    }}
-                    className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-indigo-600 cursor-pointer"
-                    title="子トピックを追加"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                  {!isPrimaryRoot && (
+                {canEdit && (
+                  <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteNode(item.node.id);
+                        const createdId = addChild(item.node.id, false);
+                        if (createdId) focusInputById(createdId);
                       }}
-                      className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950 text-slate-400 hover:text-rose-600 cursor-pointer"
-                      title="削除"
+                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                      title="子トピックを追加"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
-                  )}
-                </div>
+                    {!isPrimaryRoot && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteNode(item.node.id);
+                        }}
+                        className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-950 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="削除"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

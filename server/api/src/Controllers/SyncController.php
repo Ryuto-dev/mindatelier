@@ -103,7 +103,10 @@ final class SyncController
                         }
                     }
 
-                    $title = trim((string) ($doc['meta']['title'] ?? $map['title'])) ?: (string) $map['title'];
+                    $title = MapController::extractTitleFromDoc($doc, (string) $map['title']);
+                    if (!isset($doc['meta']) || !is_array($doc['meta'])) {
+                        $doc['meta'] = [];
+                    }
                     $doc['meta']['title'] = $title;
                     $docJson = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                     $plainText = Database::extractPlainText($doc);

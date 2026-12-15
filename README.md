@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://mindatelier.vercel.app/"><img src="https://img.shields.io/badge/Live%20Demo-mindatelier.vercel.app-2563eb?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://github.com/Ryuto-dev/mindatelier/wiki"><img src="https://img.shields.io/badge/Wiki-Documentation-0ea5e9?style=flat-square&logo=bookstack&logoColor=white" alt="Wiki Documentation" /></a>
   <a href="https://github.com/Ryuto-dev/mindatelier/releases"><img src="https://img.shields.io/github/v/release/Ryuto-dev/mindatelier?style=flat-square&color=4f46e5&label=Release" alt="Release" /></a>
   <a href="https://github.com/Ryuto-dev/mindatelier/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Ryuto-dev/mindatelier/release.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-7c3aed?style=flat-square" alt="License AGPL-3.0" /></a>
@@ -67,8 +68,9 @@
   - プロジェクト数・キャンバスサイズ・ノード数に人為的な上限はありません。データはすべて自分のサーバーの `data/` に保存されます。
 - **洗練されたフローティングUI ＆ 直感操作**
   - 純白＆ボーダーレス・タイポグラフィ、有機的なベジェ曲線と折りたたみ可能な中空リング `○`、選択ノード横のダイレクト `+` クイック追加ボタン、4アイランド構成のフローティングピルUIを採用。
-- **ハイブリッドレイアウト（自動整列 × 手動配置）**
-  - マインドマップ（放射状）・組織図（上下）・右展開ツリーの3構造に対応。ノードを他ノードへD&Dして親子付け替え、空白へD&Dして自由位置配置、`Shift`+D&Dや余白ダブルクリックでフローティングトピックも作成できます。
+- **ハイブリッドレイアウト（自動整列デフォルト × トグル手動配置）**
+  - マインドマップ（放射状）・組織図（上下）・右展開ツリーの3構造に対応。通常時は自動整列を維持しつつノードの `...` メニューから「自動整列」トグルをOFFにするとドラッグで自由に配置でき、余白ダブルクリックでフローティングトピックも作成できます。
+  - **中心トピック＝プロジェクト名双方向同期**、空白ノード確定時の即時削除（ルート保護）、`Shift`+クリック/`Shift`+ドラッグ＆タップ選択モードでの**複数ノード一括境界線**、両端6種マーカー・12色・**線上ダブルクリックでの中継点自由変形**に対応した横断接続線を搭載。
 - **日本語IME完全保護 ＆ キーボードファースト**
   - `Tab`（子追加）・`Enter`（兄弟追加）・矢印移動・`Space`（開閉）・`F6`（中心復帰）を爆速実行。漢字変換確定の `Enter` や Safari の `compositionend` 直後誤爆を徹底ガード。
 - **双方向アウトライン同期 ＆ コマンドパレット (`Ctrl/⌘ + K`)**
@@ -147,7 +149,7 @@ location ^~ /api/ {
 | **Phase 3 (v0.3.0)** | **リアルタイム共同編集・Monitor/Observer** ✅ | Yjs CRDT同期（PHP適応型HTTP Delta + WebRTC P2P）・個人別Undo/Redo、ライブカーソル、5段階権限リンク共有＆外部埋め込み（`<iframe>`）、ノードコメント、ライブ投票＆タイマー、**Monitorモード（6桁コード大画面投影）**・**Observerモード** |
 | **Phase 4 (v1.0.0)** | **プレゼン・履歴タイムマシン・BYOK AI 正式版** ✅ | プレゼンテーションモード（クイック＆カスタム＋Monitor同期）、バージョン履歴タイムマシン再生＆復元、**Google AI Studio（BYOK）5種AI機能**、管理画面＆丸ごとZipバックアップ/復元 |
 
-詳細仕様は [docs/SPECIFICATION.md](./docs/SPECIFICATION.md) を参照してください。
+詳細仕様は [docs/SPECIFICATION.md](./docs/SPECIFICATION.md) を、各種使い方・運用ガイドは **[GitHub Wiki](https://github.com/Ryuto-dev/mindatelier/wiki)**（リポジトリ内ソース: [docs/wiki/Home.md](./docs/wiki/Home.md)）を参照してください。
 
 ---
 

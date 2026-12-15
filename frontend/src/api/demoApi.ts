@@ -71,6 +71,33 @@ function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
 
+function findPrimaryRootId(doc: MindMapDocument): string | null {
+  if (doc.nodes['node-root']) return 'node-root';
+  const nonFloatingRoot = Object.values(doc.nodes).find(
+    (n) => n.parentId === null && !n.isFloating
+  );
+  if (nonFloatingRoot) return nonFloatingRoot.id;
+  return Object.keys(doc.nodes)[0] ?? null;
+}
+
+function syncDocRootTitle(doc: MindMapDocument, title: string): void {
+  doc.meta.title = title;
+  const rootId = findPrimaryRootId(doc);
+  if (rootId && doc.nodes[rootId]) {
+    doc.nodes[rootId].text = title;
+  }
+}
+
+function extractRootTitle(doc: MindMapDocument, fallback: string): string {
+  const rootId = findPrimaryRootId(doc);
+  if (rootId && doc.nodes[rootId]?.text) {
+    const normalized = doc.nodes[rootId].text.replace(/[\r\n\s]+/g, ' ').trim();
+    if (normalized) return normalized;
+  }
+  const metaTitle = (doc.meta?.title ?? '').trim();
+  return metaTitle || fallback;
+}
+
 function extractPlainText(doc: MindMapDocument): string {
   return Object.values(doc.nodes)
     .map((n) => `${n.text} ${n.noteMarkdown ?? ''}`)
@@ -163,7 +190,7 @@ function createInitialDemoStore(): DemoStore {
 
   const welcomeDoc: MindMapDocument = {
     meta: {
-      title: 'MindAtelier へようこそ（ローカルデモ）',
+      title: 'MindAtelier へようこそ',
       themeId: 'atelier-light',
       layoutType: 'mindmap',
       canvasGrid: 'none',
@@ -185,7 +212,7 @@ function createInitialDemoStore(): DemoStore {
       'd-1b': { id: 'd-1b', parentId: 'd-1', positionMode: 'auto', order: 'a1', text: 'Enter キーで兄弟トピックを作成', collapsed: false, style: {} },
       'd-1c': { id: 'd-1c', parentId: 'd-1', positionMode: 'auto', order: 'a2', text: '矢印キー移動 / Space で開閉', collapsed: false, style: {} },
       'd-2': { id: 'd-2', parentId: 'node-root', side: 'right', positionMode: 'auto', order: 'a1', text: '自動整列 × 手動配置', collapsed: false, style: { bold: true }, icons: ['🎨'] },
-      'd-2a': { id: 'd-2a', parentId: 'd-2', positionMode: 'auto', order: 'a0', text: '空白へドラッグで自由位置に配置', collapsed: false, style: {} },
+      'd-2a': { id: 'd-2a', parentId: 'd-2', positionMode: 'auto', order: 'a0', text: '「...」から自動整列OFFで自由配置', collapsed: false, style: {} },
       'd-2b': { id: 'd-2b', parentId: 'd-2', positionMode: 'auto', order: 'a1', text: '他ノードへドラッグで親子付替', collapsed: false, style: {} },
       'd-2c': { id: 'd-2c', parentId: 'd-2', positionMode: 'auto', order: 'a2', text: '関連マップ（WBSサンプル）へジャンプ', collapsed: false, style: {}, portalLink: { targetMapId: 'demo-wbs', targetMapTitle: '新規プロダクト企画 WBS' } },
       'd-3': { id: 'd-3', parentId: 'node-root', side: 'left', positionMode: 'auto', order: 'a0', text: '高機能モードを試す', collapsed: false, style: { bold: true }, icons: ['🚀'] },
@@ -200,7 +227,7 @@ function createInitialDemoStore(): DemoStore {
       'bnd-demo': { id: 'bnd-demo', rootNodeId: 'd-3', shape: 'rounded', color: '#6366f1', label: 'おすすめ機能' },
     },
     connections: {
-      'conn-demo': { id: 'conn-demo', fromId: 'd-1c', toId: 'd-3a', label: 'すぐプレゼン可', color: '#2563eb', dashed: true },
+      'conn-demo': { id: 'conn-demo', fromId: 'd-1c', toId: 'd-3a', label: 'すぐプレゼン可', color: '#94a3b8', dashed: true, startMarker: 'none', endMarker: 'arrow' },
     },
   };
 
@@ -348,6 +375,14 @@ function saveStore(store: DemoStore): void {
 export function resetDemoData(): void {
   localStorage.removeItem(STORAGE_KEY);
   saveStore(createInitialDemoStore());
+}
+
+export function getDefaultDemoMapId(): string | null {
+  const st = loadStore();
+  const active = st.maps.filter((m) => m.deletedAt === null);
+  const welcome = active.find((m) => m.id === 'demo-welcome');
+  if (welcome) return welcome.id;
+  return active[0]?.id ?? null;
 }
 
 export const demoApi: RealApi = {
@@ -503,7 +538,7 @@ export const demoApi: RealApi = {
     const now = Math.floor(Date.now() / 1000);
     const title = (payload.title ?? '新しいプロジェクト').trim() || '新しいプロジェクト';
     const doc = payload.document ? clone(payload.document) : starterDocument(title, payload.template ?? 'blank');
-    doc.meta.title = title;
+    syncDocRootTitle(doc, title);
     const id = uid('map');
     const detail: MapDetail = {
       id,
@@ -549,16 +584,19 @@ export const demoApi: RealApi = {
     if (!found) throw new ApiError('プロジェクトが見つかりません。', 404);
     const now = Math.floor(Date.now() / 1000);
 
-    if (payload.title !== undefined) found.title = payload.title.trim() || found.title;
+    if (payload.title !== undefined) {
+      found.title = payload.title.trim() || found.title;
+    }
     if (payload.folderId !== undefined) found.folderId = payload.folderId;
     if (payload.isFavorite !== undefined) found.isFavorite = payload.isFavorite;
     if (payload.tagIds !== undefined) found.tagIds = payload.tagIds;
     if (payload.thumbnailSvg !== undefined) found.thumbnailSvg = payload.thumbnailSvg;
     if (payload.document !== undefined) {
       found.document = clone(payload.document);
-      if (payload.title === undefined && payload.document.meta?.title) {
-        found.title = payload.document.meta.title.trim() || found.title;
+      if (payload.title === undefined) {
+        found.title = extractRootTitle(found.document, found.title);
       }
+      syncDocRootTitle(found.document, found.title);
       const list = st.snapshots[id] ?? [];
       const last = list[0];
       const count = Object.keys(found.document.nodes).length;
@@ -574,6 +612,9 @@ export const demoApi: RealApi = {
         });
         st.snapshots[id] = list.slice(0, 40);
       }
+    } else if (payload.title !== undefined) {
+      syncDocRootTitle(found.document, found.title);
+      found.thumbnailSvg = generateThumbnailSvg(found.document);
     }
     found.updatedAt = now;
     saveStore(st);
@@ -596,10 +637,13 @@ export const demoApi: RealApi = {
     const st = loadStore();
     const src = st.maps.find((m) => m.id === id);
     if (!src) throw new ApiError('プロジェクトが見つかりません。', 404);
+    const clonedDoc = clone(src.document);
+    const newTitle = `${src.title} (コピー)`;
+    syncDocRootTitle(clonedDoc, newTitle);
     const res = await demoApi.createMap({
-      title: `${src.title} (コピー)`,
+      title: newTitle,
       folderId: src.folderId,
-      document: src.document,
+      document: clonedDoc,
       tagIds: src.tagIds,
     });
     return { map: res.map };

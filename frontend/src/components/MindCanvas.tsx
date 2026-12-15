@@ -20,8 +20,13 @@ import {
 } from '../engine/layout';
 import { getThemeById } from '../engine/themes';
 import { isGlobalImeComposing, useImeGuard } from '../engine/ime';
-import { useEditorStore, type CameraState } from '../store/useEditorStore';
-import type { MindMapDocument, PeerPresence } from '../types/mindmap';
+import { findPrimaryRootId, useEditorStore, type CameraState } from '../store/useEditorStore';
+import type {
+  ConnectionMarkerShape,
+  ConnectionPoint,
+  MindMapDocument,
+  PeerPresence,
+} from '../types/mindmap';
 import { FloatingToolbar } from './FloatingToolbar';
 
 interface MindCanvasProps {
@@ -59,10 +64,74 @@ interface DragNodeState {
   origFloatingX: number;
   origFloatingY: number;
   isFloatingRoot: boolean;
-  shiftKey: boolean;
+  positionMode: 'auto' | 'manual';
 }
 
-const CONN_COLORS = ['#6366f1', '#2563eb', '#059669', '#d97706', '#e11d48', '#64748b'];
+interface MarqueeState {
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+}
+
+interface DragWaypointState {
+  connId: string;
+  index: number;
+  curX: number;
+  curY: number;
+}
+
+const CONN_COLORS = [
+  '#94a3b8',
+  '#64748b',
+  '#6366f1',
+  '#2563eb',
+  '#0ea5e9',
+  '#14b8a6',
+  '#10b981',
+  '#84cc16',
+  '#f59e0b',
+  '#f97316',
+  '#f43f5e',
+  '#a855f7',
+];
+
+const BOUNDARY_COLORS = [
+  '#6366f1',
+  '#2563eb',
+  '#0ea5e9',
+  '#10b981',
+  '#84cc16',
+  '#f59e0b',
+  '#f97316',
+  '#ef4444',
+  '#ec4899',
+  '#8b5cf6',
+];
+
+const MARKER_SHAPES: Array<{ id: ConnectionMarkerShape; label: string }> = [
+  { id: 'none', label: 'なし' },
+  { id: 'arrow', label: '矢印' },
+  { id: 'open-arrow', label: '開矢印' },
+  { id: 'circle', label: '丸 ●' },
+  { id: 'diamond', label: 'ひし形 ◆' },
+  { id: 'bar', label: '縦線 |' },
+];
+
+function distToSegmentSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const wx = px - ax;
+  const wy = py - ay;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 0.0001) return wx * wx + wy * wy;
+  const t = Math.max(0, Math.min(1, (wx * vx + wy * vy) / lenSq));
+  const projX = ax + t * vx;
+  const projY = ay + t * vy;
+  const dx = px - projX;
+  const dy = py - projY;
+  return dx * dx + dy * dy;
+}
 
 export const MindCanvas: React.FC<MindCanvasProps> = ({
   wheelMode,
@@ -89,7 +158,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const peers = useEditorStore((s) => s.peers);
   const comments = useEditorStore((s) => s.comments);
   const selectedNodeId = useEditorStore((s) => s.selectedNodeId);
+  const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
   const selectedConnectionId = useEditorStore((s) => s.selectedConnectionId);
+  const selectedBoundaryId = useEditorStore((s) => s.selectedBoundaryId);
+  const boundaryPickMode = useEditorStore((s) => s.boundaryPickMode);
   const connectingFromId = useEditorStore((s) => s.connectingFromId);
   const editingNodeId = useEditorStore((s) => s.editingNodeId);
   const initialEditText = useEditorStore((s) => s.initialEditText);
@@ -104,7 +176,15 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     !readOnly && canVote && (permission === 'owner' || permission === 'editor' || permission === 'commenter');
 
   const selectNode = useEditorStore((s) => s.selectNode);
+  const toggleNodeSelection = useEditorStore((s) => s.toggleNodeSelection);
+  const setSelectedNodes = useEditorStore((s) => s.setSelectedNodes);
   const selectConnection = useEditorStore((s) => s.selectConnection);
+  const selectBoundary = useEditorStore((s) => s.selectBoundary);
+  const cancelBoundaryPickMode = useEditorStore((s) => s.cancelBoundaryPickMode);
+  const createBoundaryForNodes = useEditorStore((s) => s.createBoundaryForNodes);
+  const updateBoundary = useEditorStore((s) => s.updateBoundary);
+  const deleteBoundary = useEditorStore((s) => s.deleteBoundary);
+  const deleteSelectedNodes = useEditorStore((s) => s.deleteSelectedNodes);
   const completeConnection = useEditorStore((s) => s.completeConnection);
   const cancelConnecting = useEditorStore((s) => s.cancelConnecting);
   const updateConnection = useEditorStore((s) => s.updateConnection);
@@ -128,7 +208,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const reparentNode = useEditorStore((s) => s.reparentNode);
   const setManualOffset = useEditorStore((s) => s.setManualOffset);
   const setFloatingPosition = useEditorStore((s) => s.setFloatingPosition);
-  const detachToFloating = useEditorStore((s) => s.detachToFloating);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
 
@@ -143,7 +222,16 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     null
   );
   const [dragNode, setDragNode] = useState<DragNodeState | null>(null);
+  const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const [dragWaypoint, setDragWaypoint] = useState<DragWaypointState | null>(null);
   const hasCenteredInitiallyRef = useRef(false);
+
+  const wheelModeRef = useRef(wheelMode);
+  wheelModeRef.current = wheelMode;
+  const disablePanZoomRef = useRef(disablePanZoom);
+  disablePanZoomRef.current = disablePanZoom;
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
 
   // Track viewport size
   useEffect(() => {
@@ -273,12 +361,32 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   }, [editingNodeId, initialEditText]);
 
   const commitEdit = useCallback(
-    (exitEdit = true) => {
-      if (!editingNodeId) return;
+    (exitEdit = true): boolean => {
+      if (!editingNodeId) return false;
+      const currentDoc = useEditorStore.getState().doc;
+      const editingNode = currentDoc?.nodes[editingNodeId];
+      if (!currentDoc || !editingNode) {
+        stopEditing();
+        return false;
+      }
+
+      const isPrimaryRoot = editingNodeId === findPrimaryRootId(currentDoc);
+      if (editDraft.trim() === '') {
+        if (!isPrimaryRoot) {
+          deleteNode(editingNodeId);
+          return false;
+        }
+        const fallback = editingNode.text.trim() || currentDoc.meta.title || '無題のプロジェクト';
+        updateNodeText(editingNodeId, fallback);
+        if (exitEdit) stopEditing();
+        return true;
+      }
+
       updateNodeText(editingNodeId, editDraft);
       if (exitEdit) stopEditing();
+      return true;
     },
-    [editingNodeId, editDraft, updateNodeText, stopEditing]
+    [editingNodeId, editDraft, updateNodeText, deleteNode, stopEditing]
   );
 
   const handleUploadFilesForNode = useCallback(
@@ -346,10 +454,23 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       if (e.code === 'Space') {
         spacePressedRef.current = true;
       }
-      if (e.key === 'Escape' && useEditorStore.getState().connectingFromId) {
-        e.preventDefault();
-        cancelConnecting();
-        return;
+      if (e.key === 'Escape') {
+        const st = useEditorStore.getState();
+        if (st.connectingFromId) {
+          e.preventDefault();
+          cancelConnecting();
+          return;
+        }
+        if (st.boundaryPickMode) {
+          e.preventDefault();
+          cancelBoundaryPickMode();
+          return;
+        }
+        if (st.selectedNodeIds.length > 1) {
+          e.preventDefault();
+          selectNode(st.selectedNodeId);
+          return;
+        }
       }
       if (isGlobalImeComposing(e)) return;
 
@@ -405,6 +526,16 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       if (state.selectedConnectionId && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteConnection(state.selectedConnectionId);
+        return;
+      }
+      if (state.selectedBoundaryId && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteBoundary(state.selectedBoundaryId);
+        return;
+      }
+      if (state.selectedNodeIds.length > 1 && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteSelectedNodes();
         return;
       }
 
@@ -492,8 +623,11 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     addSibling,
     toggleCollapse,
     deleteNode,
+    deleteSelectedNodes,
     deleteConnection,
+    deleteBoundary,
     cancelConnecting,
+    cancelBoundaryPickMode,
     startEditing,
     selectNode,
     updateNodeStyle,
@@ -504,35 +638,94 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     setCamera,
   ]);
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (disablePanZoom) return;
-    e.preventDefault();
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const pointerX = e.clientX - rect.left;
-    const pointerY = e.clientY - rect.top;
+  // Non-passive native wheel & Safari gesture listeners so trackpad pinch never zooms the whole browser page
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
 
-    const shouldZoom = e.ctrlKey || e.metaKey || wheelMode === 'mouse';
-    if (shouldZoom) {
-      const factor = Math.exp(-e.deltaY * 0.0022);
+    const onContainerWheel = (e: WheelEvent) => {
+      if (disablePanZoomRef.current) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const pointerX = e.clientX - rect.left;
+      const pointerY = e.clientY - rect.top;
+
+      const shouldZoom = e.ctrlKey || e.metaKey || wheelModeRef.current === 'mouse';
+      if (shouldZoom) {
+        const factor = Math.exp(-e.deltaY * 0.0022);
+        setCamera((prev) => {
+          const nextZoom = Math.max(0.15, Math.min(3.5, prev.zoom * factor));
+          const worldX = (pointerX - prev.x) / prev.zoom;
+          const worldY = (pointerY - prev.y) / prev.zoom;
+          return {
+            zoom: nextZoom,
+            x: pointerX - worldX * nextZoom,
+            y: pointerY - worldY * nextZoom,
+          };
+        });
+      } else {
+        setCamera((prev) => ({
+          ...prev,
+          x: prev.x - e.deltaX,
+          y: prev.y - e.deltaY,
+        }));
+      }
+    };
+
+    const onWindowWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+
+    let gestureBaseZoom = 1;
+    let gestureCenterX = 0;
+    let gestureCenterY = 0;
+
+    const onGestureStart = (e: Event) => {
+      e.preventDefault();
+      const ge = e as unknown as { clientX?: number; clientY?: number };
+      const rect = el.getBoundingClientRect();
+      gestureBaseZoom = cameraRef.current.zoom;
+      gestureCenterX = (typeof ge.clientX === 'number' ? ge.clientX : rect.left + rect.width / 2) - rect.left;
+      gestureCenterY = (typeof ge.clientY === 'number' ? ge.clientY : rect.top + rect.height / 2) - rect.top;
+    };
+
+    const onGestureChange = (e: Event) => {
+      e.preventDefault();
+      if (disablePanZoomRef.current) return;
+      const ge = e as unknown as { scale?: number };
+      const scale = typeof ge.scale === 'number' ? ge.scale : 1;
+      const nextZoom = Math.max(0.15, Math.min(3.5, gestureBaseZoom * scale));
       setCamera((prev) => {
-        const nextZoom = Math.max(0.15, Math.min(3.5, prev.zoom * factor));
-        const worldX = (pointerX - prev.x) / prev.zoom;
-        const worldY = (pointerY - prev.y) / prev.zoom;
+        const wx = (gestureCenterX - prev.x) / prev.zoom;
+        const wy = (gestureCenterY - prev.y) / prev.zoom;
         return {
           zoom: nextZoom,
-          x: pointerX - worldX * nextZoom,
-          y: pointerY - worldY * nextZoom,
+          x: gestureCenterX - wx * nextZoom,
+          y: gestureCenterY - wy * nextZoom,
         };
       });
-    } else {
-      setCamera((prev) => ({
-        ...prev,
-        x: prev.x - e.deltaX,
-        y: prev.y - e.deltaY,
-      }));
-    }
-  };
+    };
+
+    const onGestureEnd = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener('wheel', onContainerWheel, { passive: false });
+    window.addEventListener('wheel', onWindowWheel, { passive: false });
+    window.addEventListener('gesturestart', onGestureStart, { passive: false });
+    window.addEventListener('gesturechange', onGestureChange, { passive: false });
+    window.addEventListener('gestureend', onGestureEnd, { passive: false });
+
+    return () => {
+      el.removeEventListener('wheel', onContainerWheel);
+      window.removeEventListener('wheel', onWindowWheel);
+      window.removeEventListener('gesturestart', onGestureStart);
+      window.removeEventListener('gesturechange', onGestureChange);
+      window.removeEventListener('gestureend', onGestureEnd);
+    };
+  }, [setCamera]);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disablePanZoom) return;
@@ -543,6 +736,15 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       cancelConnecting();
       return;
     }
+    if (e.button === 0 && e.shiftKey && !isViewerOnly) {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (rect) {
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        setMarquee({ startX: x, startY: y, curX: x, curY: y });
+        return;
+      }
+    }
     if (e.button === 0 || e.button === 1 || e.button === 2) {
       setIsPanning(true);
       panStartRef.current = {
@@ -551,7 +753,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         camX: camera.x,
         camY: camera.y,
       };
-      if (e.button === 0 && !spacePressedRef.current) {
+      if (e.button === 0 && !spacePressedRef.current && !boundaryPickMode) {
         selectNode(null);
       }
     }
@@ -582,11 +784,16 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     }
 
     if (e.button !== 0 || !doc) return;
+    if (boundaryPickMode || e.shiftKey || e.metaKey || e.ctrlKey) {
+      toggleNodeSelection(nodeId);
+      return;
+    }
+
     selectNode(nodeId);
     if (isViewerOnly) return;
 
     const node = doc.nodes[nodeId];
-    const isPrimaryRoot = node.parentId === null && !node.isFloating;
+    const isPrimaryRoot = nodeId === findPrimaryRootId(doc);
     if (isPrimaryRoot) return;
 
     setDragNode({
@@ -604,7 +811,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       origFloatingX: node.x ?? ln.x,
       origFloatingY: node.y ?? ln.y,
       isFloatingRoot: Boolean(node.isFloating),
-      shiftKey: e.shiftKey,
+      positionMode: node.positionMode ?? 'auto',
     });
   };
 
@@ -621,6 +828,32 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         return;
       }
 
+      if (marquee) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect) {
+          setMarquee((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  curX: e.clientX - rect.left,
+                  curY: e.clientY - rect.top,
+                }
+              : null
+          );
+        }
+        return;
+      }
+
+      if (dragWaypoint) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect) {
+          const wx = Math.round((e.clientX - rect.left - camera.x) / camera.zoom);
+          const wy = Math.round((e.clientY - rect.top - camera.y) / camera.zoom);
+          setDragWaypoint((prev) => (prev ? { ...prev, curX: wx, curY: wy } : null));
+        }
+        return;
+      }
+
       if (dragNode && doc) {
         const dist = Math.hypot(
           e.clientX - dragNode.startClientX,
@@ -630,7 +863,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         const rect = containerRef.current?.getBoundingClientRect();
         let hoverTargetId: string | null = null;
 
-        if (active && rect && !e.shiftKey) {
+        if (active && rect) {
           const worldX = (e.clientX - rect.left - camera.x) / camera.zoom;
           const worldY = (e.clientY - rect.top - camera.y) / camera.zoom;
 
@@ -663,7 +896,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                 curClientY: e.clientY,
                 active,
                 hoverTargetId,
-                shiftKey: e.shiftKey,
               }
             : null
         );
@@ -676,26 +908,70 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         panStartRef.current = null;
       }
 
+      if (marquee) {
+        const minSX = Math.min(marquee.startX, marquee.curX);
+        const maxSX = Math.max(marquee.startX, marquee.curX);
+        const minSY = Math.min(marquee.startY, marquee.curY);
+        const maxSY = Math.max(marquee.startY, marquee.curY);
+        if (maxSX - minSX > 8 || maxSY - minSY > 8) {
+          const wMinX = (minSX - camera.x) / camera.zoom;
+          const wMaxX = (maxSX - camera.x) / camera.zoom;
+          const wMinY = (minSY - camera.y) / camera.zoom;
+          const wMaxY = (maxSY - camera.y) / camera.zoom;
+          const hitIds: string[] = [];
+          for (const ln of layoutRef.current.nodes.values()) {
+            if (
+              ln.x + ln.width / 2 >= wMinX &&
+              ln.x - ln.width / 2 <= wMaxX &&
+              ln.y + ln.height / 2 >= wMinY &&
+              ln.y - ln.height / 2 <= wMaxY
+            ) {
+              hitIds.push(ln.id);
+            }
+          }
+          setSelectedNodes(hitIds);
+        }
+        setMarquee(null);
+      }
+
+      if (dragWaypoint && doc) {
+        const conn = doc.connections?.[dragWaypoint.connId];
+        if (conn?.waypoints && conn.waypoints[dragWaypoint.index]) {
+          const next = conn.waypoints.map((pt, idx) =>
+            idx === dragWaypoint.index ? { x: dragWaypoint.curX, y: dragWaypoint.curY } : pt
+          );
+          updateConnection(dragWaypoint.connId, { waypoints: next });
+        }
+        setDragWaypoint(null);
+      }
+
       if (dragNode) {
         if (dragNode.active) {
           const dxWorld = (e.clientX - dragNode.startClientX) / camera.zoom;
           const dyWorld = (e.clientY - dragNode.startClientY) / camera.zoom;
 
           if (dragNode.hoverTargetId) {
-            reparentNode(dragNode.nodeId, dragNode.hoverTargetId);
-          } else if (e.shiftKey && !dragNode.isFloatingRoot) {
-            detachToFloating(
-              dragNode.nodeId,
-              dragNode.origLayoutX + dxWorld,
-              dragNode.origLayoutY + dyWorld
-            );
+            let preferredSide: 'left' | 'right' | undefined;
+            if (
+              doc &&
+              dragNode.hoverTargetId === layoutRef.current.rootId &&
+              doc.meta.layoutType === 'mindmap'
+            ) {
+              const rect = containerRef.current?.getBoundingClientRect();
+              const rootLn = layoutRef.current.nodes.get(dragNode.hoverTargetId);
+              if (rect && rootLn) {
+                const worldX = (e.clientX - rect.left - camera.x) / camera.zoom;
+                preferredSide = worldX < rootLn.x ? 'left' : 'right';
+              }
+            }
+            reparentNode(dragNode.nodeId, dragNode.hoverTargetId, preferredSide);
           } else if (dragNode.isFloatingRoot) {
             setFloatingPosition(
               dragNode.nodeId,
               dragNode.origFloatingX + dxWorld,
               dragNode.origFloatingY + dyWorld
             );
-          } else {
+          } else if (dragNode.positionMode === 'manual') {
             setManualOffset(
               dragNode.nodeId,
               dragNode.origManualDx + dxWorld,
@@ -707,26 +983,42 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       }
     };
 
+    const onPointerCancel = () => {
+      setIsPanning(false);
+      panStartRef.current = null;
+      setMarquee(null);
+      setDragWaypoint(null);
+      setDragNode(null);
+    };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
     };
   }, [
     isPanning,
+    marquee,
+    dragWaypoint,
     dragNode,
     doc,
     camera,
     setCamera,
+    setSelectedNodes,
+    updateConnection,
     reparentNode,
-    detachToFloating,
     setFloatingPosition,
     setManualOffset,
   ]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 2) {
+    if (e.touches.length >= 2) {
+      setIsPanning(false);
+      panStartRef.current = null;
+      setDragNode(null);
       const t1 = e.touches[0];
       const t2 = e.touches[1];
       const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
@@ -851,16 +1143,110 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     };
   }
 
-  const selectedLayoutNode = selectedNodeId ? layout.nodes.get(selectedNodeId) ?? null : null;
-  const selectedMindNode = selectedNodeId ? doc.nodes[selectedNodeId] ?? null : null;
-  const selectedIsPrimaryRoot =
-    selectedMindNode !== null && selectedMindNode.parentId === null && !selectedMindNode.isFloating;
+  const primaryRootId = findPrimaryRootId(doc);
+  const selectedLayoutNode =
+    selectedNodeIds.length <= 1 && selectedNodeId ? layout.nodes.get(selectedNodeId) ?? null : null;
+  const selectedMindNode =
+    selectedNodeIds.length <= 1 && selectedNodeId ? doc.nodes[selectedNodeId] ?? null : null;
+  const selectedIsPrimaryRoot = selectedNodeId !== null && selectedNodeId === primaryRootId;
 
   const selectedConnectionLayout = selectedConnectionId
     ? layout.connections.find((c) => c.id === selectedConnectionId) ?? null
     : null;
   const selectedConnectionData =
     selectedConnectionId && doc.connections ? doc.connections[selectedConnectionId] ?? null : null;
+
+  const selectedBoundaryLayout = selectedBoundaryId
+    ? layout.boundaries.find((b) => b.id === selectedBoundaryId) ?? null
+    : null;
+  const selectedBoundaryData =
+    selectedBoundaryId && doc.boundaries ? doc.boundaries[selectedBoundaryId] ?? null : null;
+
+  const nodesInBoundarySet = new Set<string>();
+  layout.boundaries.forEach((b) => {
+    b.nodeIds.forEach((id) => nodesInBoundarySet.add(id));
+  });
+
+  const allConnectionColors = Array.from(
+    new Set([
+      ...CONN_COLORS,
+      ...layout.connections.map((c) => c.color).filter((c): c is string => Boolean(c)),
+    ])
+  );
+
+  // Live preview helper for smooth waypoint dragging before pointerup commit
+  const effectiveConnections = layout.connections.map((conn) => {
+    if (!dragWaypoint || dragWaypoint.connId !== conn.id || conn.waypoints.length === 0) {
+      return conn;
+    }
+    const a = layout.nodes.get(conn.fromId);
+    const b = layout.nodes.get(conn.toId);
+    if (!a || !b) return conn;
+    const nextWps = conn.waypoints.map((wp, idx) =>
+      idx === dragWaypoint.index ? { x: dragWaypoint.curX, y: dragWaypoint.curY } : wp
+    );
+    const anchorEdge = (
+      node: { x: number; y: number; width: number; height: number },
+      tx: number,
+      ty: number
+    ): ConnectionPoint => {
+      const dx = tx - node.x;
+      const dy = ty - node.y;
+      const hw = node.width / 2 + 6;
+      const hh = node.height / 2 + 6;
+      if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return { x: node.x + hw, y: node.y };
+      const t = Math.min(
+        Math.abs(dx) > 0.001 ? hw / Math.abs(dx) : Infinity,
+        Math.abs(dy) > 0.001 ? hh / Math.abs(dy) : Infinity
+      );
+      return { x: node.x + dx * t, y: node.y + dy * t };
+    };
+    const start = anchorEdge(a, nextWps[0].x, nextWps[0].y);
+    const end = anchorEdge(b, nextWps[nextWps.length - 1].x, nextWps[nextWps.length - 1].y);
+    const pts = [start, ...nextWps, end];
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[Math.max(0, i - 1)];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[Math.min(pts.length - 1, i + 2)];
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = p2.y - (p3.y - p1.y) / 6;
+      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+    }
+    const mid = nextWps[Math.floor(nextWps.length / 2)];
+    return {
+      ...conn,
+      d,
+      waypoints: nextWps,
+      anchorPoints: pts,
+      midX: mid.x,
+      midY: mid.y,
+    };
+  });
+
+  const multiSelectedIds = selectedNodeIds.filter((id) => layout.nodes.has(id));
+  const multiSelectedNonRootCount = multiSelectedIds.filter((id) => id !== primaryRootId).length;
+  let multiPillPos: { x: number; y: number } | null = null;
+  if (!boundaryPickMode && !isViewerOnly && multiSelectedIds.length >= 2 && !editingNodeId && !dragNode?.active) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    for (const id of multiSelectedIds) {
+      const ln = layout.nodes.get(id)!;
+      minX = Math.min(minX, ln.x - ln.width / 2);
+      maxX = Math.max(maxX, ln.x + ln.width / 2);
+      minY = Math.min(minY, ln.y - ln.height / 2);
+    }
+    const sx = ((minX + maxX) / 2) * camera.zoom + camera.x;
+    const sy = minY * camera.zoom + camera.y - 54;
+    multiPillPos = {
+      x: Math.max(150, Math.min(viewportRect.width - 150, sx)),
+      y: Math.max(70, Math.min(viewportRect.height - 80, sy)),
+    };
+  }
 
   const peerBySelectedNode = new Map<string, PeerPresence>();
   if (!cleanView) {
@@ -900,7 +1286,6 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       ref={containerRef}
       data-canvas-bg="1"
       style={bgStyle}
-      onWheel={handleWheel}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={(e) => {
         if (!onCursorMove || cleanView || readOnly) return;
@@ -916,9 +1301,26 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       onTouchEnd={handleTouchEnd}
       onContextMenu={(e) => e.preventDefault()}
       className={`relative w-full h-full overflow-hidden select-none touch-none ${
-        connectingFromId ? 'cursor-crosshair' : isPanning ? 'cursor-grabbing' : 'cursor-default'
+        connectingFromId || boundaryPickMode
+          ? 'cursor-crosshair'
+          : isPanning
+          ? 'cursor-grabbing'
+          : 'cursor-default'
       }`}
     >
+      {/* Marquee Selection Box */}
+      {marquee && (
+        <div
+          style={{
+            left: `${Math.min(marquee.startX, marquee.curX)}px`,
+            top: `${Math.min(marquee.startY, marquee.curY)}px`,
+            width: `${Math.abs(marquee.curX - marquee.startX)}px`,
+            height: `${Math.abs(marquee.curY - marquee.startY)}px`,
+          }}
+          className="pointer-events-none absolute z-40 border-2 border-indigo-500 bg-indigo-500/10 rounded-lg"
+        />
+      )}
+
       {/* Connection Mode Banner */}
       {connectingFromId && (
         <div
@@ -936,6 +1338,34 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         </div>
       )}
 
+      {/* Boundary Multi-Node Pick Banner */}
+      {boundaryPickMode && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-40 ma-pill rounded-2xl px-4 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 flex flex-wrap items-center justify-center gap-2 shadow-xl max-w-[calc(100vw-24px)]"
+        >
+          <span>
+            境界線で囲むノードをタップ/クリックで選択（{selectedNodeIds.length}個選択中）
+          </span>
+          <button
+            type="button"
+            disabled={selectedNodeIds.length === 0}
+            onClick={() => createBoundaryForNodes(selectedNodeIds)}
+            className="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+          >
+            選択した{selectedNodeIds.length}個を囲む
+          </button>
+          <button
+            type="button"
+            onClick={cancelBoundaryPickMode}
+            className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 text-[11px] cursor-pointer"
+          >
+            キャンセル
+          </button>
+        </div>
+      )}
+
       {/* Transformed World Layer */}
       <div
         data-canvas-bg="1"
@@ -945,34 +1375,76 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* SVG Layer: Boundaries -> Branch Edges -> Junctions -> Cross Connections */}
+        {/* SVG Layer: Boundaries -> Cross Connections (behind!) -> Branch Edges -> Junctions */}
         <svg
+          style={{ zIndex: 1 }}
           className="overflow-visible absolute top-0 left-0 pointer-events-none"
           width="1"
           height="1"
         >
           <defs>
-            {CONN_COLORS.map((c) => (
-              <marker
-                key={c}
-                id={`arrow-${c.slice(1)}`}
-                viewBox="0 0 10 10"
-                refX="8"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill={c} />
-              </marker>
-            ))}
+            {allConnectionColors.flatMap((c) => {
+              const cid = c.replace('#', '');
+              return MARKER_SHAPES.filter((m) => m.id !== 'none').map((m) => {
+                const refX = m.id === 'circle' || m.id === 'diamond' ? '5' : m.id === 'bar' ? '7' : '8.5';
+                return (
+                  <marker
+                    key={`${m.id}-${cid}`}
+                    id={`mk-${m.id}-${cid}`}
+                    viewBox="0 0 10 10"
+                    refX={refX}
+                    refY="5"
+                    markerWidth="5.5"
+                    markerHeight="5.5"
+                    orient="auto-start-reverse"
+                  >
+                    {m.id === 'arrow' && <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill={c} />}
+                    {m.id === 'open-arrow' && (
+                      <path
+                        d="M 1.5 1.5 L 8.5 5 L 1.5 8.5"
+                        fill="none"
+                        stroke={c}
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    {m.id === 'circle' && <circle cx="5" cy="5" r="3.1" fill={c} />}
+                    {m.id === 'diamond' && <path d="M 5 1 L 9 5 L 5 9 L 1 5 z" fill={c} />}
+                    {m.id === 'bar' && (
+                      <line
+                        x1="7"
+                        y1="1.5"
+                        x2="7"
+                        y2="8.5"
+                        stroke={c}
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </marker>
+                );
+              });
+            })}
           </defs>
 
-          {/* Subtree Boundaries */}
+          {/* 1. Subtree / Multi-Node Boundaries */}
           {layout.boundaries.map((b) => {
-            const dimmed = focusChain !== null && !focusChain.has(b.rootNodeId);
+            const dimmed =
+              focusChain !== null && !b.nodeIds.some((nid) => focusChain.has(nid));
+            const isSelBnd = selectedBoundaryId === b.id;
             return (
-              <g key={b.id} opacity={dimmed ? 0.14 : 1}>
+              <g
+                key={b.id}
+                opacity={dimmed ? 0.14 : 1}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  if (isViewerOnly) return;
+                  e.stopPropagation();
+                  selectBoundary(b.id);
+                }}
+                className="pointer-events-auto cursor-pointer"
+              >
                 <rect
                   x={b.x}
                   y={b.y}
@@ -980,9 +1452,9 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                   height={b.height}
                   rx={18}
                   fill={b.color}
-                  fillOpacity={0.07}
+                  fillOpacity={isSelBnd ? 0.11 : 0.06}
                   stroke={b.color}
-                  strokeWidth={1.8}
+                  strokeWidth={isSelBnd ? 2.4 : 1.6}
                   strokeDasharray={b.shape === 'cloud' ? '6 4' : undefined}
                 />
                 {b.label && (
@@ -1010,7 +1482,96 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
             );
           })}
 
-          {/* Branch Edges */}
+          {/* 2. Cross-Branch Connections (rendered subtly BEHIND branches & nodes) */}
+          {effectiveConnections.map((conn) => {
+            const isSel = selectedConnectionId === conn.id;
+            const colorHex = conn.color.replace('#', '');
+            const startUrl =
+              conn.startMarker !== 'none' ? `url(#mk-${conn.startMarker}-${colorHex})` : undefined;
+            const endUrl =
+              conn.endMarker !== 'none' ? `url(#mk-${conn.endMarker}-${colorHex})` : undefined;
+            return (
+              <g
+                key={conn.id}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  if (isViewerOnly) return;
+                  e.stopPropagation();
+                  selectConnection(conn.id);
+                }}
+                onDoubleClick={(e) => {
+                  if (isViewerOnly) return;
+                  e.stopPropagation();
+                  const rect = containerRef.current?.getBoundingClientRect();
+                  const dataConn = doc.connections?.[conn.id];
+                  if (!rect || !dataConn) return;
+                  const wx = (e.clientX - rect.left - camera.x) / camera.zoom;
+                  const wy = (e.clientY - rect.top - camera.y) / camera.zoom;
+                  const anchors = conn.anchorPoints;
+                  let bestSegIdx = 0;
+                  let bestDist = Infinity;
+                  for (let i = 0; i < anchors.length - 1; i++) {
+                    const dSq = distToSegmentSq(
+                      wx,
+                      wy,
+                      anchors[i].x,
+                      anchors[i].y,
+                      anchors[i + 1].x,
+                      anchors[i + 1].y
+                    );
+                    if (dSq < bestDist) {
+                      bestDist = dSq;
+                      bestSegIdx = i;
+                    }
+                  }
+                  const curWps = [...(dataConn.waypoints ?? [])];
+                  curWps.splice(bestSegIdx, 0, { x: Math.round(wx), y: Math.round(wy) });
+                  updateConnection(conn.id, { waypoints: curWps });
+                  selectConnection(conn.id);
+                }}
+                className="pointer-events-auto cursor-pointer"
+              >
+                <path d={conn.d} fill="none" stroke="transparent" strokeWidth={14} />
+                <path
+                  d={conn.d}
+                  fill="none"
+                  stroke={conn.color}
+                  strokeWidth={isSel ? 2.1 : 1.35}
+                  strokeOpacity={isSel ? 0.95 : 0.72}
+                  strokeDasharray={conn.dashed ? '4 3' : undefined}
+                  markerStart={startUrl}
+                  markerEnd={endUrl}
+                />
+                {conn.label && (
+                  <g transform={`translate(${conn.midX}, ${conn.midY})`}>
+                    <rect
+                      x={-(conn.label.length * 5.5 + 9)}
+                      y={-9}
+                      width={conn.label.length * 11 + 18}
+                      height={18}
+                      rx={9}
+                      fill={theme.canvasBg}
+                      stroke={conn.color}
+                      strokeWidth={1}
+                      strokeOpacity={0.75}
+                    />
+                    <text
+                      x={0}
+                      y={3.2}
+                      textAnchor="middle"
+                      fill={conn.color}
+                      fontSize="10.5"
+                      fontWeight="600"
+                    >
+                      {conn.label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
+          {/* 3. Branch Edges */}
           {visibleEdges.map((edge) => {
             const dimmed =
               focusChain !== null &&
@@ -1029,7 +1590,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
             );
           })}
 
-          {/* Hollow circular junction rings */}
+          {/* 4. Hollow circular junction rings */}
           {visibleJunctions.map((j) => {
             const dimmed = focusChain !== null && !focusChain.has(j.nodeId);
             return (
@@ -1079,59 +1640,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
             );
           })}
 
-          {/* Cross-Branch Connections */}
-          {layout.connections.map((conn) => {
-            const isSel = selectedConnectionId === conn.id;
-            const markerColor = CONN_COLORS.includes(conn.color) ? conn.color.slice(1) : '6366f1';
-            return (
-              <g
-                key={conn.id}
-                onPointerDown={(e) => e.stopPropagation()}
-              onClick={(e) => {
-                  if (readOnly) return;
-                  e.stopPropagation();
-                  selectConnection(conn.id);
-                }}
-                className="pointer-events-auto cursor-pointer"
-              >
-                <path d={conn.d} fill="none" stroke="transparent" strokeWidth={14} />
-                <path
-                  d={conn.d}
-                  fill="none"
-                  stroke={conn.color}
-                  strokeWidth={isSel ? 3 : 2}
-                  strokeDasharray={conn.dashed ? '6 4' : undefined}
-                  markerEnd={`url(#arrow-${markerColor})`}
-                />
-                {conn.label && (
-                  <g transform={`translate(${conn.midX}, ${conn.midY})`}>
-                    <rect
-                      x={-(conn.label.length * 6 + 10)}
-                      y={-10}
-                      width={conn.label.length * 12 + 20}
-                      height={20}
-                      rx={10}
-                      fill={theme.canvasBg}
-                      stroke={conn.color}
-                      strokeWidth={1.2}
-                    />
-                    <text
-                      x={0}
-                      y={3.5}
-                      textAnchor="middle"
-                      fill={conn.color}
-                      fontSize="11"
-                      fontWeight="600"
-                    >
-                      {conn.label}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-
-          {/* Drag-to-reparent preview line */}
+          {/* 5. Drag-to-reparent preview line */}
           {dragNode?.active && dragNode.hoverTargetId && (() => {
             const target = layout.nodes.get(dragNode.hoverTargetId);
             if (!target) return null;
@@ -1159,7 +1668,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
           if (!node) return null;
 
           const isRoot = ln.depth === 0 && !node.isFloating;
-          const isSelected = selectedNodeId === node.id;
+          const isSelected = selectedNodeId === node.id || selectedNodeIds.includes(node.id);
           const isEditing = editingNodeId === node.id;
           const isHoverTarget = dragNode?.active && dragNode.hoverTargetId === node.id;
           const isDropTarget = dropFileNodeId === node.id;
@@ -1187,14 +1696,19 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
           else if (shape === 'rect') borderRadius = '4px';
           else if (shape === 'underline') borderRadius = '4px';
 
+          const plainCanvasBacking =
+            doc.meta.canvasGrid === 'none' && !nodesInBoundarySet.has(node.id)
+              ? theme.canvasBg
+              : 'transparent';
+
           const bgColor = isBorderless
             ? isSelected
               ? theme.isDark
-                ? 'rgba(56, 189, 248, 0.1)'
-                : 'rgba(37, 99, 235, 0.04)'
-              : 'transparent'
+                ? 'rgba(56, 189, 248, 0.14)'
+                : 'rgba(37, 99, 235, 0.06)'
+              : plainCanvasBacking
             : shape === 'underline'
-            ? 'transparent'
+            ? plainCanvasBacking
             : node.style.bgColor ?? (isRoot ? theme.rootBg : theme.nodeBg);
 
           const textColor = node.style.textColor ?? (isRoot ? theme.rootText : theme.nodeText);
@@ -1363,8 +1877,9 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                       commitEdit(true);
                     } else if (e.key === 'Tab') {
                       e.preventDefault();
-                      commitEdit(false);
-                      addChild(node.id, true);
+                      if (commitEdit(false)) {
+                        addChild(node.id, true);
+                      }
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
                       commitEdit(true);
@@ -1632,8 +2147,51 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
             );
           })}
 
+        {/* Selected Connection Waypoint Handles (above nodes for easy dragging) */}
+        {!isViewerOnly &&
+          selectedConnectionId &&
+          (() => {
+            const activeConn = effectiveConnections.find((c) => c.id === selectedConnectionId);
+            if (!activeConn || activeConn.waypoints.length === 0) return null;
+            return activeConn.waypoints.map((wp, idx) => (
+              <button
+                key={`wp-${activeConn.id}-${idx}`}
+                type="button"
+                data-waypoint-handle={idx}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  setDragWaypoint({
+                    connId: activeConn.id,
+                    index: idx,
+                    curX: wp.x,
+                    curY: wp.y,
+                  });
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  const nextWps = activeConn.waypoints.filter((_, i) => i !== idx);
+                  updateConnection(activeConn.id, {
+                    waypoints: nextWps.length > 0 ? nextWps : undefined,
+                  });
+                }}
+                style={{
+                  left: `${wp.x}px`,
+                  top: `${wp.y}px`,
+                  transform: 'translate(-50%, -50%)',
+                  borderColor: activeConn.color,
+                  zIndex: 25,
+                }}
+                className="pointer-events-auto absolute w-3.5 h-3.5 rounded-full bg-white dark:bg-slate-900 border-2 shadow-md hover:scale-125 transition-transform cursor-grab active:cursor-grabbing"
+                title="ドラッグで変形 / ダブルクリックで中継点削除"
+              />
+            ));
+          })()}
+
         {/* Direct Circular Blue '+' Quick-Add Buttons on Selected Node */}
         {!isViewerOnly &&
+          !boundaryPickMode &&
+          selectedNodeIds.length === 1 &&
           selectedLayoutNode &&
           selectedMindNode &&
           !editingNodeId &&
@@ -1704,72 +2262,242 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
           })()}
       </div>
 
-      {/* Connection Inline Editor Popover */}
-      {!isViewerOnly && selectedConnectionLayout && selectedConnectionData && (
+      {/* Multi-Node Selection Floating Bar */}
+      {multiPillPos && (
+        <div
+          style={{
+            left: `${multiPillPos.x}px`,
+            top: `${multiPillPos.y}px`,
+            transform: 'translateX(-50%)',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute z-40 ma-pill rounded-2xl px-2.5 py-1.5 flex items-center gap-2 text-xs shadow-xl"
+        >
+          <span className="font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap">
+            {multiSelectedIds.length}個選択中
+          </span>
+          <button
+            type="button"
+            onClick={() => createBoundaryForNodes(multiSelectedIds)}
+            className="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold whitespace-nowrap cursor-pointer"
+          >
+            境界線で囲む
+          </button>
+          {multiSelectedNonRootCount > 0 && (
+            <button
+              type="button"
+              onClick={deleteSelectedNodes}
+              className="px-2 py-1 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 font-semibold whitespace-nowrap cursor-pointer"
+            >
+              削除
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => selectNode(null)}
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+            title="選択解除"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Boundary Inline Editor Popover */}
+      {!isViewerOnly && selectedBoundaryLayout && selectedBoundaryData && (
         <div
           style={{
             left: `${Math.max(
-              150,
+              165,
               Math.min(
-                viewportRect.width - 150,
-                selectedConnectionLayout.midX * camera.zoom + camera.x
+                viewportRect.width - 165,
+                (selectedBoundaryLayout.x + selectedBoundaryLayout.width / 2) * camera.zoom + camera.x
               )
             )}px`,
             top: `${Math.max(
-              72,
+              70,
               Math.min(
-                viewportRect.height - 90,
-                selectedConnectionLayout.midY * camera.zoom + camera.y - 44
+                viewportRect.height - 110,
+                selectedBoundaryLayout.y * camera.zoom + camera.y - 54
               )
             )}px`,
             transform: 'translateX(-50%)',
           }}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="absolute z-40 ma-pill rounded-2xl p-2 flex items-center gap-1.5 text-xs shadow-xl"
+          className="absolute z-40 ma-pill rounded-2xl p-2 flex flex-wrap items-center gap-1.5 text-xs shadow-xl max-w-[92vw]"
         >
           <input
             type="text"
-            value={selectedConnectionData.label ?? ''}
-            onChange={(e) => updateConnection(selectedConnectionData.id, { label: e.target.value })}
-            placeholder="ラベル..."
+            value={selectedBoundaryData.label ?? ''}
+            onChange={(e) => updateBoundary(selectedBoundaryData.id, { label: e.target.value })}
+            placeholder="境界ラベル..."
             className="w-24 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
-          {CONN_COLORS.slice(0, 4).map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => updateConnection(selectedConnectionData.id, { color: c })}
-              className={`w-4 h-4 rounded-full cursor-pointer ${
-                selectedConnectionData.color === c ? 'ring-2 ring-offset-1 ring-slate-400' : ''
-              }`}
-              style={{ backgroundColor: c }}
-            />
-          ))}
+          <div className="flex items-center gap-1">
+            {BOUNDARY_COLORS.map((bc) => (
+              <button
+                key={bc}
+                type="button"
+                onClick={() => updateBoundary(selectedBoundaryData.id, { color: bc })}
+                className={`w-4 h-4 rounded-full cursor-pointer ${
+                  selectedBoundaryData.color === bc ? 'ring-2 ring-offset-1 ring-slate-400' : ''
+                }`}
+                style={{ backgroundColor: bc }}
+              />
+            ))}
+          </div>
           <button
             type="button"
             onClick={() =>
-              updateConnection(selectedConnectionData.id, {
-                dashed: !(selectedConnectionData.dashed ?? true),
+              updateBoundary(selectedBoundaryData.id, {
+                shape: selectedBoundaryData.shape === 'cloud' ? 'rounded' : 'cloud',
               })
             }
             className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
           >
-            {selectedConnectionData.dashed ?? true ? '破線' : '実線'}
+            {selectedBoundaryData.shape === 'cloud' ? '破線' : '実線'}
           </button>
           <button
             type="button"
-            onClick={() => deleteConnection(selectedConnectionData.id)}
+            onClick={() => deleteBoundary(selectedBoundaryData.id)}
             className="p-1 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer"
-            title="関連線を削除"
+            title="境界線を削除"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
+      {/* Connection Inline Editor Popover */}
+      {!isViewerOnly && selectedConnectionLayout && selectedConnectionData && (() => {
+        const midScreenY = selectedConnectionLayout.midY * camera.zoom + camera.y;
+        const connTop =
+          midScreenY > 215
+            ? Math.max(72, Math.min(viewportRect.height - 135, midScreenY - 136))
+            : Math.min(viewportRect.height - 135, Math.max(72, midScreenY + 26));
+        return (
+        <div
+          style={{
+            left: `${Math.max(
+              175,
+              Math.min(
+                viewportRect.width - 175,
+                selectedConnectionLayout.midX * camera.zoom + camera.x
+              )
+            )}px`,
+            top: `${connTop}px`,
+            transform: 'translateX(-50%)',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute z-40 ma-pill rounded-2xl p-2.5 flex flex-col gap-2 text-xs shadow-xl max-w-[94vw]"
+        >
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <input
+              type="text"
+              value={selectedConnectionData.label ?? ''}
+              onChange={(e) => updateConnection(selectedConnectionData.id, { label: e.target.value })}
+              placeholder="ラベル..."
+              className="w-24 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                updateConnection(selectedConnectionData.id, {
+                  dashed: !(selectedConnectionData.dashed ?? true),
+                })
+              }
+              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-semibold cursor-pointer"
+            >
+              {selectedConnectionData.dashed ?? true ? '破線' : '実線'}
+            </button>
+            {(selectedConnectionData.waypoints?.length ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateConnection(selectedConnectionData.id, { waypoints: undefined })
+                }
+                className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-semibold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                中継点リセット
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => deleteConnection(selectedConnectionData.id)}
+              className="ml-auto p-1 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+              title="関連線を削除"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1 pr-1.5 border-r border-slate-200 dark:border-slate-700">
+              {CONN_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => updateConnection(selectedConnectionData.id, { color: c })}
+                  className={`w-3.5 h-3.5 rounded-full cursor-pointer ${
+                    (selectedConnectionData.color ?? '#94a3b8') === c
+                      ? 'ring-2 ring-offset-1 ring-slate-400'
+                      : ''
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+            <label className="flex items-center gap-1 text-[10px] text-slate-500">
+              <span>始点</span>
+              <select
+                value={selectedConnectionData.startMarker ?? 'none'}
+                onChange={(e) =>
+                  updateConnection(selectedConnectionData.id, {
+                    startMarker: e.target.value as ConnectionMarkerShape,
+                  })
+                }
+                className="px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                {MARKER_SHAPES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-1 text-[10px] text-slate-500">
+              <span>終点</span>
+              <select
+                value={selectedConnectionData.endMarker ?? 'arrow'}
+                onChange={(e) =>
+                  updateConnection(selectedConnectionData.id, {
+                    endMarker: e.target.value as ConnectionMarkerShape,
+                  })
+                }
+                className="px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                {MARKER_SHAPES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="text-[10px] text-slate-400">
+            線上をダブルクリックで中継点追加 / 中継点ダブルクリックで削除
+          </div>
+        </div>
+        );
+      })()}
+
       {/* Floating Context Toolbar */}
       {!isViewerOnly &&
+        !boundaryPickMode &&
+        selectedNodeIds.length === 1 &&
         selectedLayoutNode &&
         !editingNodeId &&
         !dragNode?.active &&

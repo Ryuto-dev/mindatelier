@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { api, appBasePath, isDemoMode } from './api/client';
+import { api, appBasePath, getDefaultDemoMapId, isDemoMode } from './api/client';
 import { AuthScreen } from './components/AuthScreen';
 import { Dashboard } from './components/Dashboard';
 import { Editor } from './components/Editor';
@@ -62,7 +62,11 @@ function parseRoute(): AppRoute {
     (window.location.hash === '' || window.location.hash === '#') &&
     (path === '/' || path === '')
   ) {
-    return { kind: 'map', mapId: 'demo-welcome' };
+    const defaultId = getDefaultDemoMapId();
+    if (defaultId) {
+      return { kind: 'map', mapId: defaultId };
+    }
+    return { kind: 'home' };
   }
 
   return { kind: 'home' };
