@@ -14,6 +14,7 @@ export interface NodeStyle {
   borderColor?: string;
   shape?: NodeShape;
   fontSize?: number;
+  width?: number;
   bold?: boolean;
   italic?: boolean;
 }

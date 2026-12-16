@@ -81,6 +81,13 @@ interface DragWaypointState {
   curY: number;
 }
 
+interface ResizeNodeState {
+  nodeId: string;
+  startClientX: number;
+  origWidth: number;
+  curWidth: number;
+}
+
 const CONN_COLORS = [
   '#94a3b8',
   '#64748b',
@@ -224,6 +231,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
   const [dragNode, setDragNode] = useState<DragNodeState | null>(null);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [dragWaypoint, setDragWaypoint] = useState<DragWaypointState | null>(null);
+  const [resizeNode, setResizeNode] = useState<ResizeNodeState | null>(null);
   const hasCenteredInitiallyRef = useRef(false);
 
   const wheelModeRef = useRef(wheelMode);
@@ -652,7 +660,10 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
 
       const shouldZoom = e.ctrlKey || e.metaKey || wheelModeRef.current === 'mouse';
       if (shouldZoom) {
-        const factor = Math.exp(-e.deltaY * 0.0022);
+        const modeScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+        const normalizedDelta = Math.max(-120, Math.min(120, e.deltaY * modeScale));
+        const sensitivity = e.ctrlKey || e.metaKey ? 0.011 : 0.0038;
+        const factor = Math.exp(-normalizedDelta * sensitivity);
         setCamera((prev) => {
           const nextZoom = Math.max(0.15, Math.min(3.5, prev.zoom * factor));
           const worldX = (pointerX - prev.x) / prev.zoom;
@@ -854,6 +865,13 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         return;
       }
 
+      if (resizeNode) {
+        const dxWorld = (e.clientX - resizeNode.startClientX) / camera.zoom;
+        const curWidth = Math.max(64, Math.min(960, Math.round(resizeNode.origWidth + dxWorld)));
+        setResizeNode((prev) => (prev ? { ...prev, curWidth } : null));
+        return;
+      }
+
       if (dragNode && doc) {
         const dist = Math.hypot(
           e.clientX - dragNode.startClientX,
@@ -945,6 +963,11 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         setDragWaypoint(null);
       }
 
+      if (resizeNode) {
+        updateNodeStyle(resizeNode.nodeId, { width: resizeNode.curWidth });
+        setResizeNode(null);
+      }
+
       if (dragNode) {
         if (dragNode.active) {
           const dxWorld = (e.clientX - dragNode.startClientX) / camera.zoom;
@@ -988,6 +1011,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
       panStartRef.current = null;
       setMarquee(null);
       setDragWaypoint(null);
+      setResizeNode(null);
       setDragNode(null);
     };
 
@@ -1003,12 +1027,14 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
     isPanning,
     marquee,
     dragWaypoint,
+    resizeNode,
     dragNode,
     doc,
     camera,
     setCamera,
     setSelectedNodes,
     updateConnection,
+    updateNodeStyle,
     reparentNode,
     setFloatingPosition,
     setManualOffset,
@@ -1372,6 +1398,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
         style={{
           transform: `translate3d(${camera.x}px, ${camera.y}px, 0) scale(${camera.zoom})`,
           transformOrigin: '0 0',
+          willChange: 'transform',
         }}
         className="absolute inset-0 pointer-events-none"
       >
@@ -1751,6 +1778,14 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
           const showPublicVotes = Boolean(voteSession?.active && (voteSession.revealed || !cleanView));
           const isTopVoted = Boolean(voteSession?.revealed && topVoteCount > 0 && totalVotesForNode === topVoteCount);
 
+          const activeResizeWidth = resizeNode?.nodeId === node.id ? resizeNode.curWidth : undefined;
+          const customWidth =
+            activeResizeWidth ??
+            (typeof node.style.width === 'number' && node.style.width > 0
+              ? node.style.width
+              : undefined);
+          const hasManualWidth = customWidth !== undefined;
+
           return (
             <div
               key={node.id}
@@ -1783,6 +1818,8 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                 left: `${ln.x + dragDx}px`,
                 top: `${ln.y + dragDy}px`,
                 transform: 'translate(-50%, -50%)',
+                width: hasManualWidth ? `${customWidth}px` : undefined,
+                maxWidth: hasManualWidth ? `${customWidth}px` : 'none',
                 backgroundColor: bgColor,
                 color: textColor,
                 borderRadius,
@@ -1797,7 +1834,7 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                     ? `0 0 0 2.5px ${remotePeerSel.avatarColor}`
                     : borderStyleCss.boxShadow,
               }}
-              className={`pointer-events-auto absolute max-w-[360px] min-w-[52px] px-2.5 py-1 transition-colors cursor-pointer ${
+              className={`pointer-events-auto absolute min-w-[52px] px-2.5 py-1 transition-colors cursor-pointer ${
                 isBorderless && !isSelected
                   ? theme.isDark
                     ? 'hover:bg-white/[0.06]'
@@ -1885,11 +1922,17 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                       commitEdit(true);
                     }
                   }}
-                  className="bg-transparent border-0 focus:outline-none resize-none w-full min-w-[100px] leading-snug text-center"
+                  className={`bg-transparent border-0 focus:outline-none resize-none w-full min-w-[100px] leading-snug text-center ${
+                    hasManualWidth ? 'whitespace-pre-wrap' : 'whitespace-pre'
+                  }`}
                   style={{ color: textColor, fontSize: 'inherit', fontWeight: 'inherit' }}
                 />
               ) : (
-                <div className="flex items-center justify-center gap-1.5 whitespace-pre-wrap break-words leading-snug text-center">
+                <div
+                  className={`flex items-center justify-center gap-1.5 leading-snug text-center ${
+                    hasManualWidth ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+                  }`}
+                >
                   {/* Task Checkbox */}
                   {node.task && (
                     <button
@@ -1920,7 +1963,11 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                   )}
 
                   {/* Text */}
-                  <span className={node.task?.checked ? 'line-through opacity-55' : ''}>
+                  <span
+                    className={`${hasManualWidth ? 'min-w-0' : ''} ${
+                      node.task?.checked ? 'line-through opacity-55' : ''
+                    }`}
+                  >
                     {node.text || ' '}
                   </span>
 
@@ -2093,12 +2140,42 @@ export const MindCanvas: React.FC<MindCanvasProps> = ({
                 </div>
               )}
 
-              {/* Subtle selected corner anchor dot */}
+              {/* Corner width-resize dot handle (bottom-right) */}
               {isSelected && !isEditing && (
-                <span
-                  style={{ borderColor: focusRingColor, backgroundColor: theme.canvasBg }}
-                  className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full border-[1.5px]"
-                />
+                isViewerOnly ? (
+                  <span
+                    style={{ borderColor: focusRingColor, backgroundColor: theme.canvasBg }}
+                    className="absolute -bottom-1 -right-1 w-2 h-2 rounded-full border-[1.5px]"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    data-resize-handle="1"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const el = e.currentTarget.parentElement;
+                      const measuredW = el ? el.offsetWidth : ln.width;
+                      const origWidth =
+                        typeof node.style.width === 'number' && node.style.width > 0
+                          ? node.style.width
+                          : measuredW;
+                      setResizeNode({
+                        nodeId: node.id,
+                        startClientX: e.clientX,
+                        origWidth,
+                        curWidth: origWidth,
+                      });
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      updateNodeStyle(node.id, { width: undefined });
+                    }}
+                    style={{ borderColor: focusRingColor, backgroundColor: theme.canvasBg }}
+                    className="absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-full border-[1.8px] cursor-ew-resize hover:scale-125 transition-transform"
+                    title="ドラッグで幅変更（折り返し） / ダブルクリックで1行表示に戻す"
+                  />
+                )
               )}
 
               {/* Manual position dot indicator */}

@@ -100,16 +100,29 @@ function estimateSize(node: MindNode, isRoot: boolean): MeasuredSize {
   const hasImages = (node.attachments ?? []).some((a) => a.isImage);
   const hasDocs = (node.attachments ?? []).some((a) => !a.isImage);
 
-  const estWidth = Math.min(
-    360,
-    Math.max(
-      isRoot ? 132 : 76,
-      maxChars * (fontSize * 0.85) + 28 + iconExtra + taskExtra + portalExtra,
-      hasImages ? 156 : 0
-    )
-  );
+  const manualWidth =
+    typeof node.style.width === 'number' && node.style.width > 0 ? node.style.width : null;
+
+  const estWidth = manualWidth
+    ? Math.max(64, manualWidth)
+    : Math.max(
+        isRoot ? 132 : 76,
+        maxChars * (fontSize * 0.92) + 28 + iconExtra + taskExtra + portalExtra,
+        hasImages ? 156 : 0
+      );
+
+  let visualLineCount = lines.length;
+  if (manualWidth) {
+    const innerWidth = Math.max(32, estWidth - 24 - iconExtra - taskExtra - portalExtra);
+    const charsPerLine = Math.max(2, Math.floor(innerWidth / (fontSize * 0.9)));
+    visualLineCount = lines.reduce(
+      (sum, l) => sum + Math.max(1, Math.ceil(Math.max(1, l.length) / charsPerLine)),
+      0
+    );
+  }
+
   const estHeight =
-    Math.max(isRoot ? 40 : 28, lines.length * (fontSize * 1.45) + 12) +
+    Math.max(isRoot ? 40 : 28, visualLineCount * (fontSize * 1.45) + 12) +
     (hasImages ? 88 : 0) +
     (hasDocs ? 26 : 0);
   return { width: estWidth, height: estHeight };

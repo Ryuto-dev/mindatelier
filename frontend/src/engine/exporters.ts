@@ -212,10 +212,36 @@ export function exportToSvgString(
       const prefix = `${n.task ? (n.task.checked ? '☑ ' : '☐ ') : ''}${
         n.icons?.length ? `${n.icons.join('')} ` : ''
       }`;
-      const label = escapeXml((prefix + (n.text || '')).replace(/\n/g, ' '));
-      return `${rectEl}<text x="${ln.x.toFixed(1)}" y="${(ln.y + fontSize * 0.35).toFixed(
+      const fullText = prefix + (n.text || '');
+      const rawLines = fullText.split('\n');
+      const wrappedLines: string[] = [];
+      if (typeof n.style.width === 'number' && n.style.width > 0) {
+        const charsPerLine = Math.max(3, Math.floor((n.style.width - 22) / (fontSize * 0.9)));
+        for (const rl of rawLines) {
+          if (rl.length <= charsPerLine) {
+            wrappedLines.push(rl);
+          } else {
+            for (let i = 0; i < rl.length; i += charsPerLine) {
+              wrappedLines.push(rl.slice(i, i + charsPerLine));
+            }
+          }
+        }
+      } else {
+        wrappedLines.push(...rawLines);
+      }
+      const lineHeight = fontSize * 1.38;
+      const startY = ln.y - ((wrappedLines.length - 1) * lineHeight) / 2 + fontSize * 0.35;
+      const tspans = wrappedLines
+        .map(
+          (line, idx) =>
+            `<tspan x="${ln.x.toFixed(1)}" dy="${idx === 0 ? '0' : lineHeight.toFixed(1)}">${escapeXml(
+              line || ' '
+            )}</tspan>`
+        )
+        .join('');
+      return `${rectEl}<text x="${ln.x.toFixed(1)}" y="${startY.toFixed(
         1
-      )}" text-anchor="middle" fill="${textColor}" font-size="${fontSize}" font-weight="${fontWeight}">${label}</text>`;
+      )}" text-anchor="middle" fill="${textColor}" font-size="${fontSize}" font-weight="${fontWeight}">${tspans}</text>`;
     })
     .join('');
 
